@@ -1,5 +1,5 @@
 {
-  "client_id": "YOUR-CLIENT-ID",
+  "client_id": "1454094403076358187",
   "adb_path": "",
   "connection_mode": "auto",
   "phone_ip": "",
@@ -18,7 +18,7 @@
       "mode": "auto",
       "path": "",
       "window_title": "",
-      "auto_launch": false,
+      "auto_launch": true,
       "hidden": true,
       "max_size": 1024,
       "max_fps": 2

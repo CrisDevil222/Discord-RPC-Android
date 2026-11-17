@@ -16,8 +16,8 @@ Hiển thị Discord Rich Presence cho game Android chạy từ PC thông qua AD
 ## Cài đặt & Chạy nhanh bằng file `.exe`
 
 1. Tải `Discord-RPC-Android.exe` tại mục **Releases** trên GitHub (hoặc tự build bằng `.\.venv\Scripts\python.exe build_exe.py`).
-2. Chạy thử `Discord-RPC-Android.exe` lần đầu để tool tự tạo file `config.json` cạnh file `.exe`, rồi điền `client_id` từ [Discord Developer Portal](https://discord.com/developers/applications) (có thể kèm đường dẫn `adb_path` và `scrcpy.path` nếu chưa có trong `PATH` hoặc thư mục mặc định).
-3. Bật **USB Debugging** hoặc **Wireless Debugging (Gỡ lỗi không dây)** trên điện thoại Android, mở **Discord Desktop** trên PC và chạy `Discord-RPC-Android.exe`.
+2. File `.exe` đã giữ sẵn `client_id` mặc định của bạn và bật sẵn `scrcpy` chạy ngầm qua Wi-Fi — lần đầu chạy sẽ tự tạo `config.json` cạnh `.exe` để bạn tùy chỉnh thêm nếu muốn.
+3. Bật **USB Debugging** hoặc **Wireless Debugging (Gỡ lỗi không dây)** trên điện thoại Android, mở **Discord Desktop** trên PC và bấm đúp `Discord-RPC-Android.exe`.
 
 ## Cài đặt từ mã nguồn Python
 

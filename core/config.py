@@ -41,6 +41,9 @@ def ensure_user_config_exists(config_path: Path | None = None) -> Path:
     return target
 
 
+DEFAULT_CLIENT_ID = "1454094403076358187"
+
+
 @dataclass
 class ScrcpyConfig:
     """Settings for capturing frames from a live or hidden background scrcpy window."""
@@ -48,8 +51,8 @@ class ScrcpyConfig:
     mode: str = "auto"
     path: str = ""
     window_title: str = ""
-    auto_launch: bool = False
-    hidden: bool = False
+    auto_launch: bool = True
+    hidden: bool = True
     max_size: int = 1024
     max_fps: int = 2
 
@@ -59,7 +62,7 @@ class VisionConfig:
     """Settings controlling screen capture and OCR/template detection."""
 
     enabled: bool = True
-    interval_sec: float = 4.0
+    interval_sec: float = 1.5
     ocr_lang: str = "vi"
     save_debug_crops: bool = False
     scrcpy: ScrcpyConfig = field(default_factory=ScrcpyConfig)
@@ -80,12 +83,12 @@ class DisplayConfig:
 class AppConfig:
     """Top-level runtime configuration."""
 
-    client_id: str = "YOUR-CLIENT-ID"
+    client_id: str = DEFAULT_CLIENT_ID
     adb_path: str = ""
     connection_mode: str = "auto"
     phone_ip: str = ""
     phone_port: int = 5555
-    check_interval_sec: float = 3.0
+    check_interval_sec: float = 1.5
     grace_period_sec: float = 45.0
     auto_detect_games: bool = True
     play_store_country: str = "vn"
@@ -121,7 +124,10 @@ def load_config(config_path: Path | None = None) -> AppConfig:
     scrcpy_raw = vision_raw.get("scrcpy", {}) or {}
     display_raw = raw.get("display", {}) or {}
 
-    client_id = os.environ.get("DISCORD_CLIENT_ID") or str(raw.get("client_id", "YOUR-CLIENT-ID")).strip()
+    raw_client_id = str(raw.get("client_id", "")).strip()
+    if not raw_client_id or raw_client_id == "YOUR-CLIENT-ID":
+        raw_client_id = DEFAULT_CLIENT_ID
+    client_id = os.environ.get("DISCORD_CLIENT_ID") or raw_client_id
 
     return AppConfig(
         client_id=client_id,
@@ -129,22 +135,22 @@ def load_config(config_path: Path | None = None) -> AppConfig:
         connection_mode=str(raw.get("connection_mode", "auto")).strip().lower(),
         phone_ip=str(raw.get("phone_ip", "")).strip(),
         phone_port=int(raw.get("phone_port", 5555)),
-        check_interval_sec=float(raw.get("check_interval_sec", 3.0)),
+        check_interval_sec=float(raw.get("check_interval_sec", 1.5)),
         grace_period_sec=float(raw.get("grace_period_sec", 45.0)),
         auto_detect_games=bool(raw.get("auto_detect_games", True)),
         play_store_country=str(raw.get("play_store_country", "vn")).strip(),
         play_store_lang=str(raw.get("play_store_lang", "vi")).strip(),
         vision=VisionConfig(
             enabled=bool(vision_raw.get("enabled", True)),
-            interval_sec=float(vision_raw.get("interval_sec", 4.0)),
+            interval_sec=float(vision_raw.get("interval_sec", 1.5)),
             ocr_lang=str(vision_raw.get("ocr_lang", "vi")),
             save_debug_crops=bool(vision_raw.get("save_debug_crops", False)),
             scrcpy=ScrcpyConfig(
                 mode=str(scrcpy_raw.get("mode", "auto")).strip().lower(),
                 path=str(scrcpy_raw.get("path", "")).strip(),
                 window_title=str(scrcpy_raw.get("window_title", "")).strip(),
-                auto_launch=bool(scrcpy_raw.get("auto_launch", False)),
-                hidden=bool(scrcpy_raw.get("hidden", False)),
+                auto_launch=bool(scrcpy_raw.get("auto_launch", True)),
+                hidden=bool(scrcpy_raw.get("hidden", True)),
                 max_size=int(scrcpy_raw.get("max_size", 1024)),
                 max_fps=int(scrcpy_raw.get("max_fps", 2)),
             ),
