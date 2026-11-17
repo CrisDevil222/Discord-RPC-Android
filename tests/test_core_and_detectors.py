@@ -302,7 +302,20 @@ class VisionAndDetectorTests(unittest.TestCase):
         ]
         out = detector.analyze(frame, meta)
         self.assertEqual(detector.scene, "LOBBY")
-        self.assertEqual(out.state, "Ở sảnh • Rondo - Không Xếp Hạng • Squad • TPP")
+        self.assertEqual(out.state, "Ở sảnh • Cổ Điển - Rondo - Không Xếp Hạng • Squad • TPP")
+
+        # Regression: "Tắt Lấp Đầy Đội | TPP4\nC Din - Xép Hang | Erangel" must detect Squad (4), not Duo!
+        det2 = PubgMobileDetector(vision=fake_vision, profile_name="pubg_mobile")
+        fake_vision.read_lines.return_value = [
+            ("Tát Láp Dy Doi | TPP4", 0.90),
+            ("C Din - Xp Hang | Erangel", 0.92),
+        ]
+        out_live = det2.analyze(frame, meta)
+        self.assertEqual(det2.team_mode, "Squad")
+        self.assertEqual(det2.max_team_size, 4)
+        self.assertEqual(det2.play_mode, "Cổ Điển")
+        self.assertEqual(det2.perspective, "TPP")
+        self.assertEqual(out_live.state, "Ở sảnh • Cổ Điển - Erangel - Xếp Hạng • Squad • TPP")
 
     def test_moba_detector_caches_rank_into_match(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

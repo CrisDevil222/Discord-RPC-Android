@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+import cv2
 import numpy as np
 
 from core.metadata_resolver import GameMetadata
@@ -13,16 +14,23 @@ from detectors.base import BaseGameDetector, PresenceOutput
 
 
 _SQUAD_COUNT_RE = re.compile(r"\b([1-4])\s*/\s*([1-4])\b")
-_TEAM_DIGIT_RE = re.compile(r"\b(?:TPP|FPP)\b[^0-9]{0,12}[0-9]{0,2}([124])\b")
+_TEAM_DIGIT_RE = re.compile(
+    r"\b(?:T\s*P\s*P|F\s*P\s*P|TPP|FPP|TP|FP)(?=\b|[0-9|/:])[^0-9]{0,14}[0-9]{0,2}([124])\b"
+)
+_AUTO_MATCH_NOISE_RE = re.compile(
+    r"(?:tắt|bật|tat|bat)?\s*(?:lấp|lap|láp)?\s*(?:đầy|day|đấy|đây|dy)?\s*(?:đội|doi|đôi|dôi|b[oô]i|bor)|auto[-\s]*matching",
+    re.IGNORECASE,
+)
 _SIZE_TO_MODE = {1: "Solo", 2: "Duo", 4: "Squad"}
 
 
 class PubgMobileDetector(BaseGameDetector):
-    """Detects Lobby vs Loading vs In-Match, Map, Themed Event mode, and Squad size."""
+    """Detects Lobby vs Loading vs In-Match, Game Mode, Map, Themed Event, Perspective, and Squad size."""
 
     def __init__(self, vision=None, profile_name: str = "pubg_mobile") -> None:
         super().__init__(vision=vision, profile_name=profile_name)
         self.scene: str = "UNKNOWN"
+        self.play_mode: str = ""
         self.map_name: str = ""
         self.is_themed_event: bool = False
         self.ranked_label: str = ""
@@ -34,6 +42,7 @@ class PubgMobileDetector(BaseGameDetector):
 
     def reset(self) -> None:
         self.scene = "UNKNOWN"
+        self.play_mode = ""
         self.map_name = ""
         self.is_themed_event = False
         self.ranked_label = ""
@@ -57,13 +66,21 @@ class PubgMobileDetector(BaseGameDetector):
 
         reset_timer = prev_scene != "IN_MATCH" and self.scene == "IN_MATCH"
         state_text = self._format_state(device_tag)
+        party_id = ""
+        party_size: Optional[list[int]] = None
+        if self.team_count is not None and self.max_team_size > 1:
+            party_id = f"{meta.package}-{self.team_mode or 'team'}"
+            party_size = [self.team_count, self.max_team_size]
+
         return PresenceOutput(
             details=meta.name,
             state=state_text,
             large_image=meta.icon_url,
-            large_text=self.map_name or meta.name,
+            large_text=self.map_name or self.play_mode or meta.name,
             small_text=device_tag,
             large_url=meta.store_url,
+            party_id=party_id,
+            party_size=party_size,
             reset_timer=reset_timer,
         )
 
@@ -186,12 +203,39 @@ class PubgMobileDetector(BaseGameDetector):
         mode_roi = self.get_roi("lobby_mode_card")
         if mode_roi:
             mode_crop = crop_roi(frame, mode_roi)
+            if mode_crop.size > 0 and mode_crop.shape[0] < 180:
+                scale = max(2.0, 220.0 / max(1, mode_crop.shape[0]))
+                mode_crop = cv2.resize(
+                    mode_crop,
+                    (int(mode_crop.shape[1] * scale), int(mode_crop.shape[0] * scale)),
+                    interpolation=cv2.INTER_CUBIC,
+                )
             lines = self.vision.read_lines(mode_crop, min_score=0.45, preprocess_mode="default")
             mode_text = " ".join(txt for txt, _ in lines)
-            if not mode_text:
-                mode_text = self.vision.read_text(mode_crop, preprocess_mode="bright_text")
+            raw_lines = [txt for txt, _ in lines]
+
+            # Bright-text pass only when default missed or omitted team/ranked/map info
+            if not mode_text or not self._has_complete_lobby_fields(mode_text):
+                bright_lines = self.vision.read_lines(mode_crop, min_score=0.45, preprocess_mode="bright_text")
+                if bright_lines:
+                    bright_text = " ".join(txt for txt, _ in bright_lines)
+                    mode_text = f"{mode_text} | {bright_text}".strip(" |")
+                    raw_lines.extend(txt for txt, _ in bright_lines)
+
             if mode_text:
-                self._parse_mode_text(mode_text, raw_lines=[txt for txt, _ in lines])
+                self._parse_mode_text(mode_text, raw_lines=raw_lines, preserve_existing=bool(self.map_name))
+
+    def _has_complete_lobby_fields(self, text: str) -> bool:
+        upper = text.upper()
+        has_persp = any(p in upper for p in self.profile.get("perspective_modes", []))
+        has_digit = bool(_TEAM_DIGIT_RE.search(upper))
+        has_ranked = contains_any_keyword(
+            text,
+            ["xếp hạng", "xep hang", "ranked", "không xếp hạng", "khong xep hang", "unranked"],
+            score_cutoff=78.0,
+        )
+        has_map = bool(fuzzy_match_dict(text, self.profile.get("maps", {}), score_cutoff=76.0))
+        return has_persp and has_digit and has_ranked and has_map
 
     def _read_match_teammates(self, frame: np.ndarray) -> None:
         assert self.vision is not None
@@ -207,6 +251,9 @@ class PubgMobileDetector(BaseGameDetector):
         players = [txt for txt, _ in lines if len(txt.strip()) >= 2 and "/" not in txt]
         if players:
             self.team_count = max(1, min(self.max_team_size, len(players)))
+            if self.team_count >= 3 and not self.team_mode:
+                self.max_team_size = 4
+                self.team_mode = "Squad"
 
     def _parse_mode_text(
         self,
@@ -214,6 +261,12 @@ class PubgMobileDetector(BaseGameDetector):
         raw_lines: Optional[list[str]] = None,
         preserve_existing: bool = False,
     ) -> None:
+        play_modes = self.profile.get("play_modes", {})
+        if play_modes:
+            matched_play = fuzzy_match_dict(text, play_modes, score_cutoff=76.0)
+            if matched_play:
+                self.play_mode = matched_play
+
         maps = self.profile.get("maps", {})
         matched_map = fuzzy_match_dict(text, maps, score_cutoff=76.0)
         if matched_map:
@@ -225,9 +278,9 @@ class PubgMobileDetector(BaseGameDetector):
             if found_event or not preserve_existing:
                 self.is_themed_event = found_event
 
-        if contains_any_keyword(text, ["không xếp hạng", "khong xep hang", "unranked"], score_cutoff=80.0):
+        if contains_any_keyword(text, ["khong xep", "không xếp", "unranked"], score_cutoff=80.0):
             self.ranked_label = "Không Xếp Hạng"
-        elif contains_any_keyword(text, ["xếp hạng", "xep hang", "ranked"], score_cutoff=82.0):
+        elif contains_any_keyword(text, ["xếp hạng", "xep hang", "xp hang", "ranked"], score_cutoff=78.0):
             self.ranked_label = "Xếp Hạng"
         elif not preserve_existing:
             self.ranked_label = ""
@@ -237,9 +290,11 @@ class PubgMobileDetector(BaseGameDetector):
             if fallback_map:
                 self.map_name = fallback_map
 
+        # Remove "Tắt Lấp Đầy Đội" before matching team mode so "Đội" never false-triggers "Duo"
+        cleaned_team_text = _AUTO_MATCH_NOISE_RE.sub(" ", text)
         team_modes = self.profile.get("team_modes", {})
         team_alias_map = {k: v.get("aliases", []) for k, v in team_modes.items()}
-        matched_team = fuzzy_match_dict(text, team_alias_map, score_cutoff=80.0)
+        matched_team = fuzzy_match_dict(cleaned_team_text, team_alias_map, score_cutoff=82.0)
         if matched_team:
             self.team_mode = matched_team
             self.max_team_size = int(team_modes[matched_team].get("max_size", 4))
@@ -309,11 +364,18 @@ class PubgMobileDetector(BaseGameDetector):
         else:
             return f"Đang chơi • {device_tag}" if device_tag else "Đang chơi trên Android"
 
-        if self.map_name:
-            map_str = f"{self.map_name} (Sự kiện)" if self.is_themed_event else self.map_name
+        if self.map_name or self.play_mode:
+            mode_parts: list[str] = []
+            if self.play_mode and self.play_mode.lower() not in (self.map_name or "").lower():
+                mode_parts.append(self.play_mode)
+            if self.map_name:
+                map_part = f"{self.map_name} (Sự kiện)" if self.is_themed_event else self.map_name
+                mode_parts.append(map_part)
+            elif self.is_themed_event:
+                mode_parts[-1] = f"{mode_parts[-1]} (Sự kiện)"
             if self.ranked_label:
-                map_str = f"{map_str} - {self.ranked_label}"
-            parts.append(map_str)
+                mode_parts.append(self.ranked_label)
+            parts.append(" - ".join(mode_parts))
 
         if self.team_mode == "Solo":
             parts.append("Solo")
