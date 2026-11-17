@@ -7,20 +7,21 @@ import sys
 import time
 from pathlib import Path
 
-from core.adb_client import AdbClient
 from core.config import BASE_DIR, GameRegistry, ensure_user_config_exists, load_config
-from core.metadata_resolver import MetadataResolver
-from core.presence import PresenceManager
-from core.screen_grabber import ScreenGrabber
-from core.session import RpcSessionController
-from core.vision import VisionEngine
 
 
 def _build_controller(
     config_path: Path | None = None,
     launch_scrcpy: bool = False,
     capture_source: str | None = None,
-) -> tuple[RpcSessionController, AdbClient, MetadataResolver, ScreenGrabber]:
+):
+    from core.adb_client import AdbClient
+    from core.metadata_resolver import MetadataResolver
+    from core.presence import PresenceManager
+    from core.screen_grabber import ScreenGrabber
+    from core.session import RpcSessionController
+    from core.vision import VisionEngine
+
     config = load_config(config_path)
     registry = GameRegistry()
     adb = AdbClient(
@@ -62,7 +63,7 @@ def _build_controller(
     return controller, adb, resolver, grabber
 
 
-def _cmd_list_games(adb: AdbClient, resolver: MetadataResolver) -> int:
+def _cmd_list_games(adb, resolver) -> int:
     try:
         serial = adb.ensure_connected()
     except PermissionError as exc:
@@ -89,6 +90,23 @@ def _cmd_list_games(adb: AdbClient, resolver: MetadataResolver) -> int:
         in_device = "device" if pkg in detected else "games.json"
         print(f"{pkg:<36} | {meta.name[:28]:<28} | {meta.detector:<12} | {in_device}")
     return 0
+
+
+def _attach_parent_console_if_needed() -> None:
+    """Attach CLI streams when a --windowed Windows executable is invoked with CLI flags."""
+    if sys.platform != "win32":
+        return
+    if sys.stdout is None or sys.stderr is None:
+        try:
+            import ctypes
+
+            if ctypes.windll.kernel32.AttachConsole(-1):
+                if sys.stdout is None:
+                    sys.stdout = open("CONOUT$", "w", encoding="utf-8", errors="replace", buffering=1)
+                if sys.stderr is None:
+                    sys.stderr = open("CONOUT$", "w", encoding="utf-8", errors="replace", buffering=1)
+        except Exception:
+            pass
 
 
 def _configure_console_utf8() -> None:
@@ -120,9 +138,9 @@ def _pause_if_frozen() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    _configure_console_utf8()
     parser = argparse.ArgumentParser(description="Discord Rich Presence cho game Android qua ADB + Vision")
     parser.add_argument("--config", type=Path, default=None, help="Đường dẫn file config.json")
+    parser.add_argument("--cli", action="store_true", help="Chạy chế độ dòng lệnh (không mở giao diện)")
     parser.add_argument("--list-games", action="store_true", help="Liệt kê các game đang detect được trên điện thoại")
     parser.add_argument("--once", action="store_true", help="Chạy 1 chu kỳ kiểm tra rồi thoát")
     parser.add_argument("--scrcpy", action="store_true", help="Tự mở scrcpy nếu chưa mở và đọc khung hình từ scrcpy")
@@ -136,6 +154,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.config is None:
         ensure_user_config_exists()
+
+    cli_mode = args.cli or args.list_games or args.once or args.scrcpy or (args.capture_source is not None)
+    if not cli_mode:
+        from gui import launch_gui
+
+        return launch_gui(config_path=args.config)
+
+    _attach_parent_console_if_needed()
+    _configure_console_utf8()
 
     config = load_config(args.config)
     controller, adb, resolver, grabber = _build_controller(

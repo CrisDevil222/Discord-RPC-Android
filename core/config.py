@@ -91,6 +91,7 @@ class AppConfig:
     check_interval_sec: float = 1.5
     grace_period_sec: float = 45.0
     auto_detect_games: bool = True
+    auto_start_rpc: bool = True
     play_store_country: str = "vn"
     play_store_lang: str = "vi"
     vision: VisionConfig = field(default_factory=VisionConfig)
@@ -138,6 +139,7 @@ def load_config(config_path: Path | None = None) -> AppConfig:
         check_interval_sec=float(raw.get("check_interval_sec", 1.5)),
         grace_period_sec=float(raw.get("grace_period_sec", 45.0)),
         auto_detect_games=bool(raw.get("auto_detect_games", True)),
+        auto_start_rpc=bool(raw.get("auto_start_rpc", True)),
         play_store_country=str(raw.get("play_store_country", "vn")).strip(),
         play_store_lang=str(raw.get("play_store_lang", "vi")).strip(),
         vision=VisionConfig(
@@ -165,6 +167,59 @@ def load_config(config_path: Path | None = None) -> AppConfig:
         ignore_packages=[str(p) for p in raw.get("ignore_packages", [])],
         home_packages=[str(p) for p in raw.get("home_packages", [])],
     )
+
+
+def save_config(config: AppConfig, config_path: Path | None = None) -> Path:
+    """Persist runtime configuration back to config.json while preserving existing structure."""
+    target = config_path or (BASE_DIR / "config.json")
+    existing = _load_json(target) if target.exists() else {}
+    if not existing:
+        example = resolve_resource_path("config.example.json")
+        if example.exists():
+            existing = _load_json(example)
+
+    existing["client_id"] = config.client_id.strip() or DEFAULT_CLIENT_ID
+    existing["adb_path"] = config.adb_path.strip()
+    existing["connection_mode"] = config.connection_mode.strip().lower() or "auto"
+    existing["phone_ip"] = config.phone_ip.strip()
+    existing["phone_port"] = int(config.phone_port)
+    existing["check_interval_sec"] = float(config.check_interval_sec)
+    existing["grace_period_sec"] = float(config.grace_period_sec)
+    existing["auto_detect_games"] = bool(config.auto_detect_games)
+    existing["auto_start_rpc"] = bool(config.auto_start_rpc)
+    existing["play_store_country"] = config.play_store_country
+    existing["play_store_lang"] = config.play_store_lang
+    existing["vision"] = {
+        "enabled": bool(config.vision.enabled),
+        "interval_sec": float(config.vision.interval_sec),
+        "ocr_lang": config.vision.ocr_lang,
+        "save_debug_crops": bool(config.vision.save_debug_crops),
+        "scrcpy": {
+            "mode": config.vision.scrcpy.mode,
+            "path": config.vision.scrcpy.path.strip(),
+            "window_title": config.vision.scrcpy.window_title,
+            "auto_launch": bool(config.vision.scrcpy.auto_launch),
+            "hidden": bool(config.vision.scrcpy.hidden),
+            "max_size": int(config.vision.scrcpy.max_size),
+            "max_fps": int(config.vision.scrcpy.max_fps),
+        },
+    }
+    existing["display"] = {
+        "status_display_type": config.display.status_display_type,
+        "show_device_info": bool(config.display.show_device_info),
+        "show_battery": bool(config.display.show_battery),
+        "reset_timer_on_match": bool(config.display.reset_timer_on_match),
+        "fallback_image": config.display.fallback_image,
+    }
+    if config.ignore_packages:
+        existing["ignore_packages"] = list(config.ignore_packages)
+    if config.home_packages:
+        existing["home_packages"] = list(config.home_packages)
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("w", encoding="utf-8") as handle:
+        json.dump(existing, handle, ensure_ascii=False, indent=2)
+    return target
 
 
 class GameRegistry:

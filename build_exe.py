@@ -25,6 +25,10 @@ def main() -> int:
 
         VisionEngine()._get_ocr()
 
+    from core.app_icon import ensure_ico_file
+
+    ico_path = ensure_ico_file(ROOT_DIR / "assets" / "app_icon.ico")
+
     sep = os.pathsep
     add_data: list[tuple[Path, str]] = [
         (ROOT_DIR / "games.json", "."),
@@ -46,10 +50,15 @@ def main() -> int:
         "--noconfirm",
         "--clean",
         "--onefile",
-        "--console",
+        "--windowed",
+        f"--icon={ico_path}",
         "--name=Discord-RPC-Android",
         "--collect-all=onnxruntime",
         "--collect-all=cv2",
+        "--collect-all=customtkinter",
+        "--collect-submodules=pystray",
+        "--collect-submodules=PIL",
+        "--collect-submodules=darkdetect",
         "--collect-submodules=rapidocr",
         "--collect-submodules=pypresence",
         "--collect-submodules=google_play_scraper",
@@ -58,7 +67,6 @@ def main() -> int:
         "--collect-submodules=omegaconf",
         "--collect-submodules=shapely",
         "--collect-submodules=rapidfuzz",
-        "--exclude-module=tkinter",
     ]
     for src, dst in add_data:
         if not src.exists():

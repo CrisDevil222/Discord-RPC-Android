@@ -21,7 +21,16 @@ from core.adb_client import (
     parse_mdns_services,
     parse_screen_awake,
 )
-from core.config import AppConfig, GameRegistry, ensure_user_config_exists, resolve_resource_path
+from core.app_icon import create_brand_icon_image, ensure_ico_file
+from core.config import (
+    DEFAULT_CLIENT_ID,
+    AppConfig,
+    GameRegistry,
+    ensure_user_config_exists,
+    load_config,
+    resolve_resource_path,
+    save_config,
+)
 from core.metadata_resolver import GameMetadata, MetadataResolver
 from core.screen_grabber import find_scrcpy_executable, is_valid_scrcpy_window_candidate, trim_black_letterbox
 from core.session import RpcSessionController
@@ -497,6 +506,24 @@ class SessionControllerTests(unittest.TestCase):
                 created = ensure_user_config_exists()
                 self.assertTrue(created.exists())
                 self.assertIn("YOUR-CLIENT-ID", created.read_text(encoding="utf-8"))
+
+    def test_save_and_load_config_and_brand_icon(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_file = Path(tmp) / "config.json"
+            cfg = AppConfig()
+            cfg.connection_mode = "wifi"
+            cfg.vision.scrcpy.hidden = True
+            save_config(cfg, cfg_file)
+
+            reloaded = load_config(cfg_file)
+            self.assertEqual(reloaded.client_id, DEFAULT_CLIENT_ID)
+            self.assertEqual(reloaded.connection_mode, "wifi")
+            self.assertTrue(reloaded.vision.scrcpy.hidden)
+            self.assertTrue(reloaded.auto_start_rpc)
+
+            ico_path = ensure_ico_file(Path(tmp) / "app_icon.ico")
+            self.assertTrue(ico_path.is_file())
+            self.assertEqual(create_brand_icon_image(64).size, (64, 64))
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from core.adb_client import AdbClient, DeviceSnapshot
 from core.config import AppConfig, GameRegistry
@@ -33,6 +33,7 @@ class RpcSessionController:
         vision: Optional[VisionEngine] = None,
         screen_grabber: Optional[ScreenGrabber] = None,
         logger: Callable[[str], None] = print,
+        on_state_update: Optional[Callable[[dict[str, Any]], None]] = None,
     ) -> None:
         self.config = config
         self.adb = adb
@@ -41,6 +42,7 @@ class RpcSessionController:
         self.vision = vision
         self.screen_grabber = screen_grabber
         self.log = logger
+        self.on_state_update = on_state_update
 
         self.active_package: Optional[str] = None
         self.active_meta: Optional[GameMetadata] = None
@@ -101,6 +103,45 @@ class RpcSessionController:
         if (now - self.away_since_ts) >= self.config.grace_period_sec:
             self._clear_session(reason)
 
+    def _emit_state(
+        self,
+        *,
+        snapshot: Optional[DeviceSnapshot] = None,
+        details: str = "",
+        state: str = "",
+        icon_url: str = "",
+        error: str = "",
+    ) -> None:
+        if self.on_state_update is None:
+            return
+        serial = snapshot.serial if snapshot is not None else (self.adb.active_serial or "")
+        connection_kind = "Wi-Fi" if (serial and ":" in serial) else ("USB" if serial else "")
+        active_meta = self.active_meta
+        payload = {
+            "adb_connected": snapshot is not None,
+            "serial": serial,
+            "connection_kind": connection_kind,
+            "device_model": (snapshot.device_model if snapshot else self.adb.device_model) or "",
+            "battery": snapshot.battery_level if snapshot else None,
+            "screen_on": snapshot.is_screen_on if snapshot else False,
+            "foreground_package": (snapshot.foreground_package if snapshot else "") or "",
+            "active_package": self.active_package or "",
+            "active_game": active_meta.name if active_meta else "",
+            "detector": active_meta.detector if active_meta else "",
+            "icon_url": icon_url or (active_meta.icon_url if active_meta else ""),
+            "details": details or (active_meta.name if active_meta else ""),
+            "state": state or self.last_logged_state,
+            "session_start_ts": self.session_start_ts,
+            "away_since_ts": self.away_since_ts,
+            "discord_connected": bool(getattr(self.presence, "_connected", False)),
+            "capture_source": (getattr(self.screen_grabber, "_last_source", "") if self.screen_grabber else "adb") or "",
+            "error": error,
+        }
+        try:
+            self.on_state_update(payload)
+        except Exception:
+            pass
+
     def tick(self, now: Optional[float] = None) -> None:
         """Execute one polling cycle."""
         ts = now if now is not None else time.time()
@@ -110,14 +151,17 @@ class RpcSessionController:
         except PermissionError as exc:
             self.log(f"[!] {exc}")
             self._handle_away(ts, "chưa cấp quyền ADB")
+            self._emit_state(error=str(exc))
             return
 
         if snapshot is None:
             self._handle_away(ts, "mất kết nối ADB")
+            self._emit_state()
             return
 
         if not snapshot.is_screen_on or not snapshot.foreground_package:
             self._handle_away(ts, "màn hình tắt")
+            self._emit_state(snapshot=snapshot)
             return
 
         pkg = snapshot.foreground_package
@@ -126,6 +170,7 @@ class RpcSessionController:
             self.last_logged_pkg = pkg
 
         if pkg in self.config.ignore_packages:
+            self._emit_state(snapshot=snapshot)
             return
 
         self.refresh_known_games(now=ts)
@@ -133,6 +178,7 @@ class RpcSessionController:
 
         if not meta.is_game:
             self._handle_away(ts, f"chuyển sang {pkg}")
+            self._emit_state(snapshot=snapshot)
             return
 
         # Back in game (or continuing game)
@@ -199,4 +245,10 @@ class RpcSessionController:
             start_time=self.session_start_ts,
             party_id=out.party_id,
             party_size=out.party_size,
+        )
+        self._emit_state(
+            snapshot=snapshot,
+            details=out.details,
+            state=out.state,
+            icon_url=out.large_image or meta.icon_url,
         )

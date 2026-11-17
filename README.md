@@ -29,23 +29,27 @@ Hiển thị Discord Rich Presence cho game Android chạy từ PC thông qua AD
 2. Sao chép `config.example.json` thành `config.json` (nếu chưa có) và điền `client_id` từ [Discord Developer Portal](https://discord.com/developers/applications) (hoặc đặt biến môi trường `DISCORD_CLIENT_ID`).
 3. Bật **USB Debugging** (hoặc **Wireless Debugging**) trên điện thoại Android và mở sẵn **Discord Desktop** trên PC.
 
-## Sử dụng
+## Giao diện Desktop & Sử dụng
 
-Kiểm tra danh sách game đang cài trên điện thoại:
+- **Mở giao diện Desktop (khuyên dùng):** Bấm đúp `Discord-RPC-Android.exe` (hoặc chạy `.\.venv\Scripts\python.exe main.py`). Giao diện hỗ trợ:
+  - **Tổng quan:** Xem trước thẻ hoạt động Discord Rich Presence (ảnh icon game, trạng thái sâu trong trận, đồng hồ giờ chơi, pin & thiết bị) và công tắc bật nhanh Vision OCR / `scrcpy` ngầm.
+  - **Danh sách Game:** Xem toàn bộ game nhận diện từ điện thoại + `games.json`, tìm kiếm và quét lại.
+  - **Cài đặt:** Chỉnh Wi-Fi/USB ADB, `scrcpy` ngầm, tốc độ quét và hiển thị Discord trực quan rồi lưu thẳng vào `config.json`.
+  - **Thu gọn xuống khay hệ thống (System Tray):** Đóng cửa sổ `[X]` sẽ thu xuống khay hệ thống để chạy nền gọn nhẹ.
+
+Chế độ dòng lệnh (CLI):
 ```powershell
+# Kiểm tra danh sách game đang cài trên điện thoại
 .\.venv\Scripts\python.exe main.py --list-games
-```
 
-Chạy Discord RPC:
-```powershell
-.\.venv\Scripts\python.exe main.py
-```
-- Nếu bạn đang mở sẵn **scrcpy** trên Windows, `main.py` tự đọc khung hình từ cửa sổ `scrcpy` và fallback về `adb screencap` nếu cửa sổ bị thu nhỏ/tắt.
-- Khi bật `"auto_launch": true` và `"hidden": true` trong `config.json` (`vision.scrcpy`), tool tự chạy `scrcpy` ngầm ngoài màn hình (chỉ khi vào game hỗ trợ Vision, không hiện cửa sổ/Taskbar) để quét trạng thái qua Wi-Fi nhanh hơn (~1–1.5 giây/chu kỳ) và tự tắt khi thoát game.
-- Chạy kèm cờ `--scrcpy` nếu bạn muốn tự mở cửa sổ `scrcpy` hiển thị lên màn hình:
-```powershell
+# Chạy Discord RPC trực tiếp trong terminal (không mở GUI)
+.\.venv\Scripts\python.exe main.py --cli
+
+# Chạy kèm cửa sổ scrcpy hiển thị lên màn hình
 .\.venv\Scripts\python.exe main.py --scrcpy
 ```
+- Nếu bạn đang mở sẵn **scrcpy** trên Windows, tool tự đọc khung hình từ cửa sổ `scrcpy` và fallback về `adb screencap` nếu cửa sổ bị thu nhỏ/tắt.
+- Khi bật `"auto_launch": true` và `"hidden": true` trong `config.json` (`vision.scrcpy`), tool tự chạy `scrcpy` ngầm ngoài màn hình (chỉ khi vào game hỗ trợ Vision, không hiện cửa sổ/Taskbar) để quét trạng thái qua Wi-Fi nhanh hơn (~1–1.5 giây/chu kỳ) và tự tắt khi thoát game.
 *(Vẫn có thể chạy `python wifi_rpc.py` để giữ tương thích cũ).*
 
 ## Đóng gói thành file `.exe`
