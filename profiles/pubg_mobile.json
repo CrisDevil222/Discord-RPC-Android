@@ -11,11 +11,11 @@
     "lobby_mode_card": [0.03, 0.675, 0.23, 0.83],
     "lobby_squad_list": [0.01, 0.14, 0.22, 0.45],
     "mode_select_sidebar": [0.02, 0.24, 0.17, 0.64],
-    "loading_header": [0.05, 0.72, 0.92, 0.92],
+    "loading_header": [0.05, 0.72, 0.92, 0.86],
     "match_alive": [0.005, 0.005, 0.20, 0.085],
     "match_alive_alt": [0.70, 0.01, 0.88, 0.13],
     "match_map_watermark": [0.76, 0.93, 0.998, 0.998],
-    "match_teammates": [0.005, 0.31, 0.16, 0.62]
+    "match_teammates": [0.005, 0.09, 0.13, 0.56]
   },
   "templates": {
     "lobby_start": "assets/templates/pubg/lobby_start.png",
@@ -72,18 +72,83 @@
     ]
   },
   "play_modes": {
-    "Cổ Điển": ["cổ điển", "co dien", "c dien", "c din", "ca din", "c diển", "classic"],
-    "Đấu Trường": ["đấu trường", "dau truong", "arena", "tdm", "team deathmatch", "kho vũ khí", "warehouse"],
-    "Metro Royale": ["metro royale", "metro"],
-    "World of Wonder": ["world of wonder", "wow"],
-    "Hỏa Lực": ["hỏa lực", "hoa luc", "payload"],
-    "Giải Trí": ["giải trí", "giai tri", "arcade", "đấu nhanh", "quick match", "bắn tỉa", "sniper"],
-    "Sân Tập": ["sân tập", "san tap", "training", "tập huấn", "cheer park", "công viên giải trí"]
+    "Cổ Điển": [
+      "cổ điển",
+      "co dien",
+      "c dien",
+      "c din",
+      "ca din",
+      "c diển",
+      "classic"
+    ],
+    "Đấu Trường": [
+      "đấu trường",
+      "dau truong",
+      "arena",
+      "tdm",
+      "team deathmatch",
+      "kho vũ khí",
+      "warehouse"
+    ],
+    "Metro Royale": [
+      "metro royale",
+      "metro"
+    ],
+    "World of Wonder": [
+      "world of wonder",
+      "wow"
+    ],
+    "Hỏa Lực": [
+      "hỏa lực",
+      "hoa luc",
+      "payload"
+    ],
+    "Giải Trí": [
+      "giải trí",
+      "giai tri",
+      "arcade",
+      "đấu nhanh",
+      "quick match",
+      "bắn tỉa",
+      "sniper"
+    ],
+    "Sân Tập": [
+      "sân tập",
+      "san tap",
+      "training",
+      "tập huấn",
+      "cheer park",
+      "công viên giải trí"
+    ]
   },
   "team_modes": {
-    "Solo": {"max_size": 1, "aliases": ["solo", "1-player", "1 người", "chơi đơn"]},
-    "Duo": {"max_size": 2, "aliases": ["duo", "2-player", "2 người", "chơi đôi"]},
-    "Squad": {"max_size": 4, "aliases": ["squad", "4-player", "4 người", "tổ đội"]}
+    "Solo": {
+      "max_size": 1,
+      "aliases": [
+        "solo",
+        "1-player",
+        "1 người",
+        "chơi đơn"
+      ]
+    },
+    "Duo": {
+      "max_size": 2,
+      "aliases": [
+        "duo",
+        "2-player",
+        "2 người",
+        "chơi đôi"
+      ]
+    },
+    "Squad": {
+      "max_size": 4,
+      "aliases": [
+        "squad",
+        "4-player",
+        "4 người",
+        "tổ đội"
+      ]
+    }
   },
   "perspective_modes": [
     "TPP",
@@ -110,6 +175,10 @@
     "bắt đầu",
     "start",
     "đang ghép",
+    "ghép trận",
+    "ghep tran",
+    "gần xong",
+    "gan xong",
     "matching",
     "sẵn sàng",
     "ready",
@@ -128,12 +197,13 @@
     "trợ giúp"
   ],
   "loading_keywords": [
-    "ban pan",
+    "ban pan 3",
     "hệ thống an ninh",
+    "he thong an ninh",
     "đang quét",
+    "dang quet",
     "đang tải",
-    "loading",
-    "mẹo",
-    "tip"
+    "dang tai",
+    "loading"
   ]
 }

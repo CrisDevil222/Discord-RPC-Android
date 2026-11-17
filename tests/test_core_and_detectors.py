@@ -317,6 +317,29 @@ class VisionAndDetectorTests(unittest.TestCase):
         self.assertEqual(det2.perspective, "TPP")
         self.assertEqual(out_live.state, "Ở sảnh • Cổ Điển - Erangel - Xếp Hạng • Squad • TPP")
 
+        # Matchmaking countdown ("01:18" / "41/52") keeps LOBBY; rules popup without % does not trigger LOADING
+        det3 = PubgMobileDetector(vision=fake_vision, profile_name="pubg_mobile")
+        fake_vision.read_text.side_effect = [
+            "01:18 Gần xong rồi!",   # lobby_start_btn matchmaking
+            "",                      # next frame lobby miss
+            "",                      # mode_select default
+            "",                      # mode_select bright
+            "",                      # match_alive def
+            "",                      # match_alive bri
+            "",                      # match_alive_alt def
+            "",                      # match_alive_alt bri
+            "",                      # match_map_watermark bri
+            "",                      # match_map_watermark def
+            "Erangel Livik Mục Tiêu Đội",  # loading_header false text without Ban Pan or %
+        ]
+        fake_vision.read_lines.return_value = [("Tắt Lấp Đầy Đội | TPP 1", 0.9), ("Cổ Điển - Xếp Hạng | Livik", 0.9)]
+        out_mm = det3.analyze(frame, meta)
+        self.assertEqual(det3.scene, "LOBBY")
+        self.assertEqual(det3.team_mode, "Solo")
+        out_rules = det3.analyze(frame, meta)
+        self.assertEqual(det3.scene, "LOBBY")  # stays LOBBY, never false-switches to LOADING or WOW
+        self.assertIn("Cổ Điển - Livik - Xếp Hạng", out_rules.state)
+
     def test_moba_detector_caches_rank_into_match(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             fake_vision = MagicMock()
