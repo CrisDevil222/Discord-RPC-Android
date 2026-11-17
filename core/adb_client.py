@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -166,12 +167,15 @@ class AdbClient:
         self.device_model: str = ""
 
     def _run(self, args: list[str], timeout: float = 8.0) -> subprocess.CompletedProcess[bytes]:
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
         try:
             return subprocess.run(
                 [self.adb_path, *args],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=timeout,
                 check=False,
+                creationflags=creationflags,
             )
         except subprocess.TimeoutExpired:
             return subprocess.CompletedProcess(

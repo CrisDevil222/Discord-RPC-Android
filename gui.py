@@ -936,10 +936,13 @@ class DiscordRpcApp(ctk.CTk):
                     self._emit_log("[!] Không tìm thấy thiết bị ADB để mở scrcpy.")
                     return
                 if self._manual_scrcpy_proc is None or self._manual_scrcpy_proc.poll() is not None:
+                    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
                     self._manual_scrcpy_proc = subprocess.Popen(
                         [scrcpy_exe, "-s", serial, "--no-audio"],
+                        stdin=subprocess.DEVNULL,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
+                        creationflags=creationflags,
                     )
                     self._emit_log(f"[+] Đã mở cửa sổ scrcpy cho {serial}")
             except Exception as exc:

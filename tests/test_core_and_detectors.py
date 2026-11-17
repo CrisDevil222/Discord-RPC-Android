@@ -121,6 +121,18 @@ class AdbParsingTests(unittest.TestCase):
             client_auto = AdbClient(adb_path="adb", connection_mode="auto")
             self.assertEqual(client_auto.ensure_connected(), "10AEBK1AH1001AJ")
 
+    def test_adb_client_passes_no_window_flag_on_windows(self) -> None:
+        with patch("core.adb_client.find_adb_executable", return_value="adb"), patch(
+            "core.adb_client.sys.platform", "win32"
+        ), patch(
+            "core.adb_client.subprocess.run",
+            return_value=subprocess.CompletedProcess(["adb"], 0, stdout=b"List of devices attached\n", stderr=b""),
+        ) as mock_run:
+            client = AdbClient(adb_path="adb")
+            client.ensure_connected()
+            expected_flag = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            self.assertEqual(mock_run.call_args.kwargs.get("creationflags"), expected_flag)
+
 
 class MetadataResolverTests(unittest.TestCase):
     def test_custom_override_and_unmapped_game(self) -> None:

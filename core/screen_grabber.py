@@ -338,12 +338,15 @@ class ScreenGrabber:
                 startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
                 startupinfo.wShowWindow = 4  # SW_SHOWNOACTIVATE
 
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
         try:
             self._scrcpy_proc = subprocess.Popen(
                 cmd,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 startupinfo=startupinfo,
+                creationflags=creationflags,
             )
             self._proc_is_hidden = self.hidden
             kind = "ngầm tốc độ cao" if self.hidden else ""
