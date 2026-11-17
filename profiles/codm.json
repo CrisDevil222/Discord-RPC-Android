@@ -1,0 +1,29 @@
+{
+  "game_key": "codm",
+  "display_name": "Call of Duty: Mobile VN",
+  "calibrated": true,
+  "reference_resolution": [920, 414],
+  "rois": {
+    "top_mode_header": [0.06, 0.01, 0.30, 0.11],
+    "start_btn": [0.73, 0.82, 0.98, 0.97],
+    "mode_summary": [0.72, 0.74, 0.98, 0.85],
+    "selected_cards": [0.04, 0.78, 0.72, 0.96],
+    "match_hud": [0.35, 0.01, 0.68, 0.14]
+  },
+  "lobby_modes": {
+    "Multiplayer": ["multiplayer", "đấu mp", "mp"],
+    "Battle Royale": ["đấu br", "battle royale", "br"],
+    "Zombies": ["zombies", "undead siege"]
+  },
+  "br_maps": {
+    "Verdansk": ["verdansk"],
+    "Isolated": ["isolated"],
+    "Blackout": ["blackout"],
+    "Alcatraz": ["alcatraz"],
+    "Krai": ["krai"]
+  },
+  "lobby_keywords": ["bắt đầu", "bat dau", "start", "sẵn sàng"],
+  "mode_select_keywords": ["chế độ kinh điển", "chế độ", "mode"],
+  "home_keywords": ["lv.", "cấp", "giải đấu", "ngoại trang"],
+  "match_keywords": ["còn sống", "alive", "tiêu diệt", "kills", "chặn"]
+}

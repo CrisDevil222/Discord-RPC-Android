@@ -1,0 +1,88 @@
+{
+  "com.vng.pubgmobile": {
+    "name": "PUBG Mobile VN",
+    "detector": "pubg_mobile",
+    "profile": "pubg_mobile",
+    "image": "",
+    "play_store_id": "com.vng.pubgmobile"
+  },
+  "com.tencent.ig": {
+    "name": "PUBG Mobile",
+    "detector": "pubg_mobile",
+    "profile": "pubg_mobile",
+    "image": "",
+    "play_store_id": "com.tencent.ig"
+  },
+  "com.tencent.igfit": {
+    "name": "PUBG Mobile Flash",
+    "detector": "pubg_mobile",
+    "profile": "pubg_mobile",
+    "image": "",
+    "play_store_id": "com.tencent.igfit"
+  },
+  "com.tencent.igceb": {
+    "name": "PUBG Mobile BETA",
+    "detector": "pubg_mobile",
+    "profile": "pubg_mobile",
+    "image": "",
+    "play_store_id": "com.tencent.ig"
+  },
+  "com.garena.game.kgvn": {
+    "name": "Liên Quân Mobile",
+    "detector": "moba",
+    "profile": "lien_quan",
+    "image": "",
+    "play_store_id": "com.garena.game.kgvn"
+  },
+  "com.levelinfinite.sgameGlobal": {
+    "name": "Honor of Kings",
+    "detector": "moba",
+    "profile": "hok",
+    "image": "",
+    "play_store_id": "com.levelinfinite.sgameGlobal"
+  },
+  "com.hhgame.mlbbvn": {
+    "name": "Mobile Legends: Bang Bang",
+    "detector": "moba",
+    "profile": "mlbb",
+    "image": "",
+    "play_store_id": "com.hhgame.mlbbvn"
+  },
+  "com.vng.codmvn": {
+    "name": "Call of Duty: Mobile VN",
+    "detector": "codm",
+    "profile": "codm",
+    "image": "",
+    "play_store_id": "com.vng.codmvn"
+  },
+  "com.bandainamcoent.saoubf": {
+    "name": "SAO Unleash Blading",
+    "detector": "generic",
+    "image": "",
+    "play_store_id": ""
+  },
+  "com.bandainamcoent.saovsww": {
+    "name": "SAO Variant Showdown",
+    "detector": "generic",
+    "image": "",
+    "play_store_id": "com.bandainamcoent.saovsww"
+  },
+  "com.vng.cfm": {
+    "name": "Crossfire: Legends",
+    "detector": "generic",
+    "image": "",
+    "play_store_id": "com.vng.cfm"
+  },
+  "com.tencent.tmgp.cf": {
+    "name": "Crossfire Mobile",
+    "detector": "generic",
+    "image": "",
+    "play_store_id": ""
+  },
+  "com.HoYoverse.Nap": {
+    "name": "Zenless Zone Zero",
+    "detector": "generic",
+    "image": "",
+    "play_store_id": "com.HoYoverse.Nap"
+  }
+}

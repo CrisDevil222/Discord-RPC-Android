@@ -1,0 +1,81 @@
+{
+  "game_key": "lien_quan",
+  "display_name": "Liên Quân Mobile",
+  "calibrated": true,
+  "reference_resolution": [932, 420],
+  "rois": {
+    "lobby_mode_header": [0.11, 0.005, 0.30, 0.11],
+    "lobby_start_btn": [0.64, 0.78, 0.98, 0.98],
+    "mode_picker_title": [0.50, 0.09, 0.97, 0.21],
+    "mode_picker_start_btn": [0.78, 0.60, 0.97, 0.75],
+    "rank_badge": [0.34, 0.16, 0.66, 0.64],
+    "rank_text": [0.32, 0.50, 0.51, 0.66],
+    "loading_header": [0.22, 0.02, 0.78, 0.15],
+    "match_scoreboard": [0.66, 0.00, 0.96, 0.12]
+  },
+  "templates": {
+    "lobby_anchor": "assets/templates/lien_quan/lobby_anchor.png",
+    "match_hud": "assets/templates/lien_quan/match_hud.png",
+    "ranks_dir": "assets/templates/lien_quan/ranks"
+  },
+  "ranks": [
+    {"name": "Đồng", "aliases": ["đồng", "dong", "bronze"], "has_stars": true},
+    {"name": "Bạc", "aliases": ["bạc", "bac", "silver"], "has_stars": true},
+    {"name": "Vàng", "aliases": ["vàng", "vang", "gold"], "has_stars": true},
+    {"name": "Bạch Kim", "aliases": ["bạch kim", "b.kim", "bkim", "platinum"], "has_stars": true},
+    {"name": "Kim Cương", "aliases": ["kim cương", "k.cương", "k.cuong", "kcuong", "diamond"], "has_stars": true},
+    {"name": "Tinh Anh", "aliases": ["tinh anh", "t.anh", "tanh", "veteran"], "has_stars": true},
+    {"name": "Cao Thủ", "aliases": ["cao thủ", "đại cao thủ", "đ.cao thủ", "cao thu", "master"], "has_stars": true},
+    {"name": "Chiến Tướng", "aliases": ["chiến tướng", "c.tướng", "chien tuong", "conqueror", "grandmaster"], "has_stars": true},
+    {"name": "Thách Đấu", "aliases": ["thách đấu", "t.đấu", "thach dau", "challenger"], "has_stars": true}
+  ],
+  "modes": {
+    "Đấu Hạng": ["đấu hạng", "ranked", "rank", "hạng"],
+    "Đấu Thường 5v5": ["đấu tổ hợp", "tổ hợp", "đấu thường", "5v5", "cấm chọn", "bình nguyên vô tận", "standard"],
+    "Đấu Đỉnh Cao": ["đỉnh cao", "đấu đỉnh cao", "peak", "peak tournament"],
+    "Cờ Liên Quân": ["cờ liên quân", "carano", "đấu cờ", "cờ"],
+    "3v3": ["3v3", "thung lũng"],
+    "1v1": ["1v1", "solo"],
+    "Đấu Với Máy": ["đấu với máy", "đấu máy", "tập huấn"],
+    "Đấu Giải": ["đấu giải", "tournament"],
+    "Hỗn chiến phù hiệu - 2v2": ["hỗn chiến phù hiệu", "phù hiệu - 2v2", "chien phu hiu"],
+    "Chế độ Giải trí": ["hỗn loạn", "vô tận", "giải trí", "arcade", "nhân bản", "cướp cờ", "đấu trường"]
+  },
+  "lobby_keywords": [
+    "bắt đầu",
+    "sẵn sàng",
+    "sảnh tổ đội",
+    "mời bạn",
+    "ghép trận",
+    "tìm trận",
+    "mời",
+    "đấu hạng",
+    "đấu thường"
+  ],
+  "ignore_header_words": [
+    "điều chỉnh",
+    "gần đây",
+    "cài đặt",
+    "offline",
+    "id:",
+    "lv.",
+    "cấp",
+    "chọn",
+    "chon",
+    "select"
+  ],
+  "pick_keywords": [
+    "cấm",
+    "chọn",
+    "ban",
+    "pick",
+    "khóa",
+    "lock in",
+    "chốt"
+  ],
+  "match_keywords": [
+    "vàng",
+    "fps",
+    "ms"
+  ]
+}

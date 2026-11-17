@@ -1,0 +1,503 @@
+"""Unit tests for ADB parsing, metadata resolution, detectors, and session grace period."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import numpy as np
+
+from core.adb_client import (
+    AdbClient,
+    DeviceSnapshot,
+    parse_adb_devices,
+    parse_battery_level,
+    parse_dumpsys_game,
+    parse_foreground_activity,
+    parse_mdns_services,
+    parse_screen_awake,
+)
+from core.config import AppConfig, GameRegistry, ensure_user_config_exists, resolve_resource_path
+from core.metadata_resolver import GameMetadata, MetadataResolver
+from core.screen_grabber import find_scrcpy_executable, is_valid_scrcpy_window_candidate, trim_black_letterbox
+from core.session import RpcSessionController
+from core.vision import (
+    compute_frame_signature,
+    crop_roi,
+    frames_changed,
+    fuzzy_match_dict,
+    normalize_frame_for_vision,
+)
+from detectors.codm import CodmDetector
+from detectors.moba import MobaDetector, extract_rank_from_text
+from detectors.pubg_mobile import PubgMobileDetector
+from tools.learn_modes import compute_ui_signature, frames_differ
+
+
+class AdbParsingTests(unittest.TestCase):
+    def test_parse_adb_devices(self) -> None:
+        raw = (
+            "List of devices attached\n"
+            "10AEBK1AH1001AJ        device product:PD2426 model:V2426A device:PD2426 transport_id:1\n"
+            "192.168.1.50:37891     unauthorized transport_id:2\n"
+        )
+        devices = parse_adb_devices(raw)
+        self.assertEqual(len(devices), 2)
+        self.assertEqual(devices[0].serial, "10AEBK1AH1001AJ")
+        self.assertEqual(devices[0].state, "device")
+        self.assertEqual(devices[0].model, "V2426A")
+        self.assertEqual(devices[1].state, "unauthorized")
+
+    def test_parse_mdns_services(self) -> None:
+        raw = "adb-10AEBK1AH1001AJ-abc\t_adb-tls-connect._tcp\t192.168.1.25:41235\n"
+        self.assertEqual(parse_mdns_services(raw), ["192.168.1.25:41235"])
+
+    def test_parse_foreground_activity_prioritizes_activity_manager(self) -> None:
+        act_out = (
+            "      topResumedActivity=ActivityRecord{250554318 u0 com.vng.pubgmobile/com.epicgames.ue4.SplashActivity t8 d0}\n"
+            "  ResumedActivity: ActivityRecord{250554318 u0 com.vng.pubgmobile/com.epicgames.ue4.SplashActivity t8 d0}\n"
+        )
+        win_out = "  mCurrentFocus=Window{123 u0 com.android.systemui/com.android.systemui.StatusBar}\n"
+        pkg, act = parse_foreground_activity(act_out, win_out)
+        self.assertEqual(pkg, "com.vng.pubgmobile")
+        self.assertEqual(act, "com.epicgames.ue4.SplashActivity")
+
+    def test_parse_foreground_activity_falls_back_to_window(self) -> None:
+        win_out = "  mCurrentFocus=Window{5dcb162 u0 com.garena.game.kgvn/com.garena.game.kgtw.SGameActivity type=1}\n"
+        pkg, act = parse_foreground_activity("", win_out)
+        self.assertEqual(pkg, "com.garena.game.kgvn")
+        self.assertEqual(act, "com.garena.game.kgtw.SGameActivity")
+
+    def test_parse_screen_and_battery(self) -> None:
+        self.assertFalse(parse_screen_awake("  mWakefulness=Asleep\n  Display Power: state=OFF\n"))
+        self.assertTrue(parse_screen_awake("  mWakefulness=Awake\n  Display Power: state=ON\n"))
+        self.assertEqual(parse_battery_level("  level: 83\n  scale: 100\n"), 83)
+
+    def test_parse_dumpsys_game(self) -> None:
+        raw = (
+            "*Dump GameManagerService*\n\n"
+            " No intervention found for package com.vng.pubgmobile\n"
+            " No intervention found for package com.tencent.igfit\n"
+            "[Name:com.garena.game.kgvn Modes: {}]\n"
+        )
+        self.assertEqual(
+            parse_dumpsys_game(raw),
+            {"com.vng.pubgmobile", "com.tencent.igfit", "com.garena.game.kgvn"},
+        )
+
+    def test_adb_client_handles_subprocess_timeout_gracefully(self) -> None:
+        with patch("core.adb_client.find_adb_executable", return_value="adb"), patch(
+            "core.adb_client.subprocess.run", side_effect=subprocess.TimeoutExpired(["adb"], 5.0)
+        ):
+            client = AdbClient(adb_path="adb", phone_ip="192.168.100.71")
+            self.assertIsNone(client.ensure_connected())
+            self.assertIsNone(client.get_device_snapshot())
+
+    def test_wifi_mode_prefers_wifi_serial_and_skips_usb(self) -> None:
+        dev_out = (
+            "List of devices attached\n"
+            "10AEBK1AH1001AJ        device model:V2426A\n"
+            "192.168.100.245:40787  device model:V2426A\n"
+        ).encode("utf-8")
+        with patch("core.adb_client.find_adb_executable", return_value="adb"), patch(
+            "core.adb_client.subprocess.run",
+            return_value=subprocess.CompletedProcess(["adb"], 0, stdout=dev_out, stderr=b""),
+        ):
+            client_wifi = AdbClient(adb_path="adb", connection_mode="wifi")
+            self.assertEqual(client_wifi.ensure_connected(), "192.168.100.245:40787")
+            client_auto = AdbClient(adb_path="adb", connection_mode="auto")
+            self.assertEqual(client_auto.ensure_connected(), "10AEBK1AH1001AJ")
+
+
+class MetadataResolverTests(unittest.TestCase):
+    def test_custom_override_and_unmapped_game(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            games_file = tmp_path / "games.json"
+            games_file.write_text(
+                json.dumps(
+                    {
+                        "com.vng.pubgmobile": {
+                            "name": "PUBG Mobile VN",
+                            "detector": "pubg_mobile",
+                            "profile": "pubg_mobile",
+                            "image": "https://example.com/pubg.png",
+                            "play_store_id": "",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            registry = GameRegistry(games_file)
+            resolver = MetadataResolver(registry, auto_detect_games=True, cache_dir=tmp_path / "cache")
+            resolver._fetch_play_store = MagicMock(return_value=None)  # type: ignore[method-assign]
+
+            pubg = resolver.resolve("com.vng.pubgmobile")
+            self.assertTrue(pubg.is_game)
+            self.assertEqual(pubg.name, "PUBG Mobile VN")
+            self.assertEqual(pubg.detector, "pubg_mobile")
+            self.assertEqual(pubg.icon_url, "https://example.com/pubg.png")
+
+            sideload = resolver.resolve("com.cn.mystery_game", {"com.cn.mystery_game"})
+            self.assertTrue(sideload.is_game)
+            self.assertEqual(sideload.detector, "generic")
+            self.assertTrue((tmp_path / "cache" / "unmapped_games.json").exists())
+
+            nongame = resolver.resolve("com.zing.zalo", {"com.cn.mystery_game"})
+            self.assertFalse(nongame.is_game)
+
+
+class VisionAndDetectorTests(unittest.TestCase):
+    def test_crop_roi_and_fuzzy_match(self) -> None:
+        img = np.zeros((100, 200, 3), dtype=np.uint8)
+        crop = crop_roi(img, [0.1, 0.2, 0.5, 0.8])
+        self.assertEqual(crop.shape, (60, 80, 3))
+
+        maps = {"Erangel": ["erangel"], "Livik": ["livik"], "Rondo": ["rondo"]}
+        self.assertEqual(fuzzy_match_dict("Erangél - Chế độ Chủ đề", maps), "Erangel")
+        modes = {"Đấu Hạng": ["đấu hạng"]}
+        self.assertEqual(fuzzy_match_dict("Dáu Hang", modes), "Đấu Hạng")
+        # Short team aliases ("đơn"/"đôi") must not false-match inside "Rondo" or "Bay Dor"
+        team_aliases = {"Solo": ["solo", "đơn"], "Duo": ["duo", "đôi"], "Squad": ["squad", "đội"]}
+        self.assertIsNone(fuzzy_match_dict("Tät Lap Bay Dor TPP 44 Rondo", team_aliases, score_cutoff=80.0))
+        # Short 3-char OCR snippets ("Tao") must not false-match long mode aliases ("Đấu Đỉnh Cao")
+        self.assertIsNone(fuzzy_match_dict("Tao", {"Đấu Đỉnh Cao": ["đấu đỉnh cao", "đỉnh cao"]}, score_cutoff=80.0))
+
+    def test_extract_rank_from_text(self) -> None:
+        ranks = [
+            {"name": "Bạch Kim", "aliases": ["bạch kim", "b.kim", "bkim"]},
+            {"name": "Tinh Anh", "aliases": ["tinh anh", "t.anh"]},
+            {"name": "Cao Thủ", "aliases": ["cao thủ"]},
+            {"name": "Kim Cương", "aliases": ["kim cương", "k.cương", "k.cuong"]},
+        ]
+        self.assertEqual(extract_rank_from_text("Cao Thủ 25★", ranks), "Cao Thủ 25★")
+        self.assertEqual(extract_rank_from_text("Cao Thù 25", ranks), "Cao Thủ 25★")
+        self.assertEqual(extract_rank_from_text("Hoàng - NoN B.KimV *5", ranks), "Bạch Kim V • 5★")
+        self.assertEqual(extract_rank_from_text("Hoàng · NoN B.KimV +5", ranks), "Bạch Kim V • 5★")
+        self.assertEqual(extract_rank_from_text("B.KimV5 VION", ranks), "Bạch Kim V • 5★")
+        self.assertEqual(extract_rank_from_text("K.CươngIII 2", ranks), "Kim Cương III • 2★")
+        self.assertEqual(extract_rank_from_text("Tinh Anh II 4 sao", ranks), "Tinh Anh II • 4★")
+        self.assertEqual(extract_rank_from_text("Kim Cương III", ranks), "Kim Cương III")
+
+    def test_trim_black_letterbox_and_scrcpy_window_filter(self) -> None:
+        canvas = np.zeros((100, 200, 3), dtype=np.uint8)
+        canvas[10:90, 20:180] = 120
+        trimmed = trim_black_letterbox(canvas)
+        self.assertEqual(trimmed.shape, (80, 160, 3))
+
+        big = np.zeros((1260, 2800, 3), dtype=np.uint8)
+        scaled = normalize_frame_for_vision(big, max_width=1280)
+        assert scaled is not None
+        self.assertEqual(scaled.shape, (576, 1280, 3))
+
+        frame_a = np.full((360, 640, 3), 50, dtype=np.uint8)
+        frame_b = frame_a.copy()
+        sig_a = compute_frame_signature(frame_a)
+        sig_b = compute_frame_signature(frame_b)
+        self.assertFalse(frames_changed(sig_a, sig_b))
+        frame_b[200:260, 200:320] = 220
+        sig_b2 = compute_frame_signature(frame_b)
+        self.assertTrue(frames_changed(sig_a, sig_b2))
+
+        self.assertFalse(
+            is_valid_scrcpy_window_candidate(
+                "ConsoleWindowClass",
+                r"C:\Users\Admin\Downloads\scrcpy.exe",
+                r"C:\Users\Admin\Downloads\scrcpy.exe",
+            )
+        )
+        self.assertFalse(
+            is_valid_scrcpy_window_candidate(
+                "CASCADIA_HOSTING_WINDOW_CLASS",
+                "scrcpy",
+                r"C:\Windows\System32\WindowsTerminal.exe",
+            )
+        )
+        self.assertTrue(
+            is_valid_scrcpy_window_candidate(
+                "SDL_app",
+                "V2426A",
+                r"C:\Users\Admin\Downloads\scrcpy-win64-v5.0.1\scrcpy-win64-v5.0.1\scrcpy.exe",
+            )
+        )
+
+    def test_pubg_detector_state_machine_locks_map_into_match(self) -> None:
+        fake_vision = MagicMock()
+        fake_vision.match_template.return_value = 0.0
+        detector = PubgMobileDetector(vision=fake_vision, profile_name="pubg_mobile")
+        meta = GameMetadata(package="com.vng.pubgmobile", name="PUBG Mobile VN", is_game=True, detector="pubg_mobile")
+        frame = np.zeros((1260, 2800, 3), dtype=np.uint8)
+
+        # Frame 1: Lobby with Erangel + Themed + Squad
+        fake_vision.read_text.side_effect = [
+            "BẮT ĐẦU",               # lobby_start_btn
+        ]
+        fake_vision.read_lines.return_value = [("Erangel Chủ đề Squad", 0.9)]
+        out1 = detector.analyze(frame, meta)
+        self.assertEqual(detector.scene, "LOBBY")
+        self.assertIn("Ở sảnh", out1.state)
+        self.assertIn("Erangel (Sự kiện)", out1.state)
+        self.assertIn("Squad", out1.state)
+
+        # Frame 2: In-match HUD detected, map info locked from lobby/loading
+        fake_vision.read_text.side_effect = [
+            "",          # lobby_start_btn miss
+            "",          # mode_select_sidebar default miss
+            "",          # mode_select_sidebar bright miss
+            "Số Người Chơi 96",  # match_alive hit
+            "",          # match_map_watermark bright
+            "",          # match_map_watermark default
+        ]
+        fake_vision.read_lines.return_value = [
+            ("Player1", 0.9),
+            ("Player2", 0.9),
+            ("Player3", 0.9),
+            ("Player4", 0.9),
+        ]
+        out2 = detector.analyze(frame, meta)
+        self.assertEqual(detector.scene, "IN_MATCH")
+        self.assertTrue(out2.reset_timer)
+        self.assertIn("Trong trận", out2.state)
+        self.assertIn("Erangel (Sự kiện)", out2.state)
+        self.assertIn("Squad 4/4", out2.state)
+
+    def test_pubg_detector_parses_real_vn_lobby_ocr(self) -> None:
+        fake_vision = MagicMock()
+        fake_vision.match_template.return_value = 0.0
+        detector = PubgMobileDetector(vision=fake_vision, profile_name="pubg_mobile")
+        meta = GameMetadata(package="com.vng.pubgmobile", name="PUBG Mobile VN", is_game=True, detector="pubg_mobile")
+        frame = np.zeros((460, 1024, 3), dtype=np.uint8)
+
+        fake_vision.read_text.return_value = "BÁT DÀU"
+        fake_vision.read_lines.return_value = [
+            ("Tät Lap Bay Dor TPP", 0.82),
+            ("44", 0.87),
+            ("Cà Din - Khöng Xép Hang /R", 0.87),
+            ("Rondo", 0.97),
+        ]
+        out = detector.analyze(frame, meta)
+        self.assertEqual(detector.scene, "LOBBY")
+        self.assertEqual(out.state, "Ở sảnh • Rondo - Không Xếp Hạng • Squad • TPP")
+
+    def test_moba_detector_caches_rank_into_match(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_vision = MagicMock()
+            fake_vision.match_template.return_value = 0.0
+            fake_vision.match_best_template_in_dir.return_value = (None, 0.0)
+            detector = MobaDetector(vision=fake_vision, profile_name="lien_quan", cache_dir=Path(tmp))
+            meta = GameMetadata(package="com.garena.game.kgvn", name="Liên Quân Mobile", is_game=True, detector="moba")
+            frame = np.zeros((1260, 2800, 3), dtype=np.uint8)
+
+            # Frame 1: Rank Lobby -> _detect_lobby checks header (read_lines) then btn (read_text) then rank_text
+            fake_vision.read_lines.side_effect = [
+                [("Đấu Hạng", 0.95)],
+            ]
+            fake_vision.read_text.side_effect = [
+                "Sẵn sàng",      # lobby_start_btn
+                "Cao Thủ 28★",   # rank_text
+            ]
+            out1 = detector.analyze(frame, meta)
+            self.assertEqual(out1.state, "Ở sảnh • Đấu Hạng (Cao Thủ 28★)")
+
+            # Frame 2: In-match -> _detect_lobby misses (bright + default), _detect_match hits
+            fake_vision.read_lines.side_effect = [[], []]
+            fake_vision.read_text.side_effect = [
+                "",              # lobby_start_btn miss
+                "12 - 9",        # match_scoreboard hit
+            ]
+            out2 = detector.analyze(frame, meta)
+            self.assertEqual(out2.state, "Đấu Hạng (Cao Thủ 28★) • Đang trong trận")
+
+            # Frame 3: Switch to Đấu tổ hợp (Casual 5v5) -> shows Đấu Thường 5v5 without rank!
+            fake_vision.read_lines.side_effect = [[("Däu tó hop", 0.90)]]
+            fake_vision.read_text.side_effect = [
+                "Sẵn sàng",      # lobby_start_btn hit
+                "",              # rank_text default
+                "",              # rank_text bright_text
+            ]
+            out3 = detector.analyze(frame, meta)
+            self.assertEqual(out3.state, "Ở sảnh • Đấu Thường 5v5")
+
+            # Frame 4: Unlisted rotating mode read dynamically without static config!
+            fake_vision.read_lines.side_effect = [[("Đấu Bóng Đá 4v4", 0.91)]]
+            fake_vision.read_text.side_effect = [
+                "Sẵn sàng",      # lobby_start_btn hit
+                "",              # rank_text default
+                "",              # rank_text bright_text
+            ]
+            out4 = detector.analyze(frame, meta)
+            self.assertEqual(out4.state, "Ở sảnh • Đấu Bóng Đá 4v4")
+
+    def test_pubg_detector_dynamic_unlisted_mode_and_learn_signature(self) -> None:
+        fake_vision = MagicMock()
+        fake_vision.match_template.return_value = 0.0
+        detector = PubgMobileDetector(vision=fake_vision, profile_name="pubg_mobile")
+        meta = GameMetadata(package="com.vng.pubgmobile", name="PUBG Mobile VN", is_game=True, detector="pubg_mobile")
+        frame = np.zeros((460, 1024, 3), dtype=np.uint8)
+
+        fake_vision.read_text.return_value = "BẮT ĐẦU"
+        fake_vision.read_lines.return_value = [
+            ("Tắt Lập Đầy Đội TPP", 0.9),
+            ("4", 0.99),
+            ("Không Xếp Hạng | Payload 3.0", 0.92),
+        ]
+        out = detector.analyze(frame, meta)
+        self.assertIn("Payload 3.0", out.state)
+
+        frame2 = frame.copy()
+        frame2[0:40, 0:200] = 255
+        self.assertFalse(frames_differ(compute_ui_signature(frame), compute_ui_signature(frame)))
+        self.assertTrue(frames_differ(compute_ui_signature(frame), compute_ui_signature(frame2)))
+
+    def test_codm_detector_mp_br_and_home(self) -> None:
+        fake_vision = MagicMock()
+        detector = CodmDetector(vision=fake_vision, profile_name="codm")
+        meta = GameMetadata(package="com.vng.codmvn", name="Call of Duty: Mobile VN", is_game=True, detector="codm")
+        frame = np.zeros((414, 920, 3), dtype=np.uint8)
+
+        # Home screen
+        fake_vision.read_text.side_effect = ["CrisDevil222 Lv.162", ""]
+        self.assertEqual(detector.analyze(frame, meta).state, "Ở sảnh chính")
+
+        # Multiplayer Ranked lobby
+        fake_vision.read_text.side_effect = [
+            "MULTIPLAYER",
+            "BẮT ĐẦU",
+            "HẠNG - CHỌN NHIỀU (4/6)",
+            "HẠNG / Cổ Điển",
+        ]
+        self.assertEqual(detector.analyze(frame, meta).state, "Ở sảnh • Multiplayer • Đấu Hạng")
+
+        # BR Verdansk FPP Ranked lobby
+        fake_vision.read_text.side_effect = [
+            "ĐẤU BR",
+            "BẮT ĐẦU",
+            "HẠNG - SINH TỒN THUẦN TÚY - FPP",
+            "VERDANSK",
+        ]
+        self.assertEqual(
+            detector.analyze(frame, meta).state,
+            "Ở sảnh • Battle Royale • Verdansk • Đấu Hạng • Sinh tồn thuần túy • FPP",
+        )
+
+
+class SessionControllerTests(unittest.TestCase):
+    def test_grace_period_preserves_timer_and_clears_after_expiry(self) -> None:
+        cfg = AppConfig(
+            client_id="123456",
+            grace_period_sec=30.0,
+            ignore_packages=["com.android.systemui"],
+        )
+        cfg.vision.enabled = False
+
+        adb = MagicMock()
+        adb.get_installed_game_packages.return_value = {"com.vng.pubgmobile"}
+        presence = MagicMock()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            games_file = Path(tmp) / "games.json"
+            games_file.write_text(
+                json.dumps({"com.vng.pubgmobile": {"name": "PUBG Mobile VN", "detector": "generic"}}),
+                encoding="utf-8",
+            )
+            resolver = MetadataResolver(GameRegistry(games_file), auto_detect_games=False, cache_dir=Path(tmp))
+            ctrl = RpcSessionController(cfg, adb, resolver, presence, vision=None, logger=lambda _: None)
+
+            # t=100: Game active
+            adb.get_device_snapshot.return_value = DeviceSnapshot("dev1", True, "com.vng.pubgmobile", "Main", 90, "V2426A")
+            ctrl.tick(now=100.0)
+            self.assertEqual(ctrl.session_start_ts, 100.0)
+            presence.update.assert_called_once()
+
+            # t=110: SystemUI notification shade -> ignored completely
+            adb.get_device_snapshot.return_value = DeviceSnapshot("dev1", True, "com.android.systemui", "Shade", 90, "V2426A")
+            ctrl.tick(now=110.0)
+            self.assertIsNone(ctrl.away_since_ts)
+            presence.clear.assert_not_called()
+
+            # t=120: Briefly open Chrome (starts grace period)
+            adb.get_device_snapshot.return_value = DeviceSnapshot("dev1", True, "com.android.chrome", "Main", 90, "V2426A")
+            ctrl.tick(now=120.0)
+            self.assertEqual(ctrl.away_since_ts, 120.0)
+            presence.clear.assert_not_called()
+
+            # t=135: Return to PUBG within 30s grace -> session_start_ts stays 100.0!
+            adb.get_device_snapshot.return_value = DeviceSnapshot("dev1", True, "com.vng.pubgmobile", "Main", 89, "V2426A")
+            ctrl.tick(now=135.0)
+            self.assertEqual(ctrl.session_start_ts, 100.0)
+            self.assertIsNone(ctrl.away_since_ts)
+
+            # t=200..231: Switch away >= 30s -> clears RPC
+            adb.get_device_snapshot.return_value = DeviceSnapshot("dev1", True, "com.bbk.launcher2", "Home", 88, "V2426A")
+            ctrl.tick(now=200.0)
+            ctrl.tick(now=231.0)
+            presence.clear.assert_called_once()
+            self.assertIsNone(ctrl.active_package)
+
+    def test_session_skips_redundant_ocr_on_identical_frame(self) -> None:
+        cfg = AppConfig(client_id="123456", grace_period_sec=30.0)
+        cfg.vision.enabled = True
+        cfg.vision.interval_sec = 1.0
+
+        adb = MagicMock()
+        adb.get_installed_game_packages.return_value = {"com.vng.pubgmobile"}
+        adb.get_device_snapshot.return_value = DeviceSnapshot("dev1", True, "com.vng.pubgmobile", "Main", 85, "V2426A")
+        grabber = MagicMock()
+        static_frame = np.full((460, 1024, 3), 42, dtype=np.uint8)
+        grabber.capture.return_value = static_frame
+        presence = MagicMock()
+        vision = MagicMock()
+        vision.read_text.return_value = "BẮT ĐẦU"
+        vision.read_lines.return_value = [("Erangel Squad TPP", 0.9)]
+        vision.match_template.return_value = 0.0
+
+        with tempfile.TemporaryDirectory() as tmp:
+            games_file = Path(tmp) / "games.json"
+            games_file.write_text(
+                json.dumps({"com.vng.pubgmobile": {"name": "PUBG Mobile VN", "detector": "pubg_mobile", "profile": "pubg_mobile"}}),
+                encoding="utf-8",
+            )
+            resolver = MetadataResolver(GameRegistry(games_file), auto_detect_games=False, cache_dir=Path(tmp))
+            ctrl = RpcSessionController(
+                cfg,
+                adb,
+                resolver,
+                presence,
+                vision=vision,
+                screen_grabber=grabber,
+                logger=lambda _: None,
+            )
+            ctrl.tick(now=100.0)
+            calls_after_first = vision.read_text.call_count
+            ctrl.tick(now=102.0)  # identical frame -> skips OCR cleanly
+            self.assertEqual(vision.read_text.call_count, calls_after_first)
+            grabber.stop_managed.assert_not_called()
+
+    def test_resolve_resource_path_prefers_base_over_resource_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as base_tmp, tempfile.TemporaryDirectory() as res_tmp:
+            base_dir = Path(base_tmp)
+            res_dir = Path(res_tmp)
+            (res_dir / "profiles").mkdir(parents=True, exist_ok=True)
+            (res_dir / "profiles" / "pubg_mobile.json").write_text('{"from":"bundle"}', encoding="utf-8")
+            (res_dir / "config.example.json").write_text('{"client_id":"YOUR-CLIENT-ID"}', encoding="utf-8")
+
+            with patch("core.config.BASE_DIR", base_dir), patch("core.config.RESOURCE_DIR", res_dir):
+                resolved = resolve_resource_path("profiles/pubg_mobile.json")
+                self.assertEqual(resolved, res_dir / "profiles" / "pubg_mobile.json")
+
+                (base_dir / "profiles").mkdir(parents=True, exist_ok=True)
+                override_file = base_dir / "profiles" / "pubg_mobile.json"
+                override_file.write_text('{"from":"user"}', encoding="utf-8")
+                self.assertEqual(resolve_resource_path("profiles/pubg_mobile.json"), override_file)
+
+                created = ensure_user_config_exists()
+                self.assertTrue(created.exists())
+                self.assertIn("YOUR-CLIENT-ID", created.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

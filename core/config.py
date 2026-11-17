@@ -1,0 +1,199 @@
+"""Configuration and hot-reloadable game registry."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+
+if getattr(sys, "frozen", False):
+    BASE_DIR = Path(sys.executable).resolve().parent
+    RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR))
+else:
+    BASE_DIR = Path(__file__).resolve().parent.parent
+    RESOURCE_DIR = BASE_DIR
+
+
+def resolve_resource_path(relative_path: str | Path) -> Path:
+    """Resolve data file preferring user overrides in BASE_DIR over bundled RESOURCE_DIR."""
+    rel = Path(relative_path)
+    user_candidate = BASE_DIR / rel
+    if user_candidate.exists():
+        return user_candidate
+    bundled = RESOURCE_DIR / rel
+    if bundled.exists():
+        return bundled
+    return user_candidate
+
+
+def ensure_user_config_exists(config_path: Path | None = None) -> Path:
+    """Create config.json next to executable/project from config.example.json on first run."""
+    target = config_path or (BASE_DIR / "config.json")
+    if not target.exists():
+        example = resolve_resource_path("config.example.json")
+        if example.exists():
+            shutil.copy2(example, target)
+    return target
+
+
+@dataclass
+class ScrcpyConfig:
+    """Settings for capturing frames from a live or hidden background scrcpy window."""
+
+    mode: str = "auto"
+    path: str = ""
+    window_title: str = ""
+    auto_launch: bool = False
+    hidden: bool = False
+    max_size: int = 1024
+    max_fps: int = 2
+
+
+@dataclass
+class VisionConfig:
+    """Settings controlling screen capture and OCR/template detection."""
+
+    enabled: bool = True
+    interval_sec: float = 4.0
+    ocr_lang: str = "vi"
+    save_debug_crops: bool = False
+    scrcpy: ScrcpyConfig = field(default_factory=ScrcpyConfig)
+
+
+@dataclass
+class DisplayConfig:
+    """Settings controlling Discord Rich Presence presentation."""
+
+    status_display_type: str = "details"
+    show_device_info: bool = True
+    show_battery: bool = True
+    reset_timer_on_match: bool = False
+    fallback_image: str = "default"
+
+
+@dataclass
+class AppConfig:
+    """Top-level runtime configuration."""
+
+    client_id: str = "YOUR-CLIENT-ID"
+    adb_path: str = ""
+    connection_mode: str = "auto"
+    phone_ip: str = ""
+    phone_port: int = 5555
+    check_interval_sec: float = 3.0
+    grace_period_sec: float = 45.0
+    auto_detect_games: bool = True
+    play_store_country: str = "vn"
+    play_store_lang: str = "vi"
+    vision: VisionConfig = field(default_factory=VisionConfig)
+    display: DisplayConfig = field(default_factory=DisplayConfig)
+    ignore_packages: list[str] = field(default_factory=list)
+    home_packages: list[str] = field(default_factory=list)
+
+    @property
+    def is_client_id_configured(self) -> bool:
+        return bool(self.client_id) and self.client_id != "YOUR-CLIENT-ID"
+
+
+def _load_json(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    with path.open("r", encoding="utf-8") as handle:
+        data = json.load(handle)
+    return data if isinstance(data, dict) else {}
+
+
+def load_config(config_path: Path | None = None) -> AppConfig:
+    """Load runtime configuration from JSON file and environment variables."""
+    target = config_path or (BASE_DIR / "config.json")
+    if not target.exists():
+        example = resolve_resource_path("config.example.json")
+        raw = _load_json(example)
+    else:
+        raw = _load_json(target)
+
+    vision_raw = raw.get("vision", {}) or {}
+    scrcpy_raw = vision_raw.get("scrcpy", {}) or {}
+    display_raw = raw.get("display", {}) or {}
+
+    client_id = os.environ.get("DISCORD_CLIENT_ID") or str(raw.get("client_id", "YOUR-CLIENT-ID")).strip()
+
+    return AppConfig(
+        client_id=client_id,
+        adb_path=str(raw.get("adb_path", "")).strip(),
+        connection_mode=str(raw.get("connection_mode", "auto")).strip().lower(),
+        phone_ip=str(raw.get("phone_ip", "")).strip(),
+        phone_port=int(raw.get("phone_port", 5555)),
+        check_interval_sec=float(raw.get("check_interval_sec", 3.0)),
+        grace_period_sec=float(raw.get("grace_period_sec", 45.0)),
+        auto_detect_games=bool(raw.get("auto_detect_games", True)),
+        play_store_country=str(raw.get("play_store_country", "vn")).strip(),
+        play_store_lang=str(raw.get("play_store_lang", "vi")).strip(),
+        vision=VisionConfig(
+            enabled=bool(vision_raw.get("enabled", True)),
+            interval_sec=float(vision_raw.get("interval_sec", 4.0)),
+            ocr_lang=str(vision_raw.get("ocr_lang", "vi")),
+            save_debug_crops=bool(vision_raw.get("save_debug_crops", False)),
+            scrcpy=ScrcpyConfig(
+                mode=str(scrcpy_raw.get("mode", "auto")).strip().lower(),
+                path=str(scrcpy_raw.get("path", "")).strip(),
+                window_title=str(scrcpy_raw.get("window_title", "")).strip(),
+                auto_launch=bool(scrcpy_raw.get("auto_launch", False)),
+                hidden=bool(scrcpy_raw.get("hidden", False)),
+                max_size=int(scrcpy_raw.get("max_size", 1024)),
+                max_fps=int(scrcpy_raw.get("max_fps", 2)),
+            ),
+        ),
+        display=DisplayConfig(
+            status_display_type=str(display_raw.get("status_display_type", "details")).lower(),
+            show_device_info=bool(display_raw.get("show_device_info", True)),
+            show_battery=bool(display_raw.get("show_battery", True)),
+            reset_timer_on_match=bool(display_raw.get("reset_timer_on_match", False)),
+            fallback_image=str(display_raw.get("fallback_image", "default")),
+        ),
+        ignore_packages=[str(p) for p in raw.get("ignore_packages", [])],
+        home_packages=[str(p) for p in raw.get("home_packages", [])],
+    )
+
+
+class GameRegistry:
+    """Hot-reloadable registry backed by games.json."""
+
+    def __init__(self, games_path: Path | None = None) -> None:
+        self._explicit_path = games_path
+        self.path = games_path or resolve_resource_path("games.json")
+        self._mtime: float = -1.0
+        self._games: dict[str, dict[str, Any]] = {}
+        self.reload_if_changed()
+
+    def reload_if_changed(self) -> bool:
+        """Reload games.json if its modification time changed."""
+        if self._explicit_path is None:
+            self.path = resolve_resource_path("games.json")
+        if not self.path.exists():
+            self._games = {}
+            self._mtime = -1.0
+            return False
+
+        mtime = self.path.stat().st_mtime
+        if mtime == self._mtime:
+            return False
+
+        self._games = _load_json(self.path)
+        self._mtime = mtime
+        return True
+
+    def get(self, package_name: str) -> dict[str, Any] | None:
+        """Return custom configuration for a package, hot-reloading if needed."""
+        self.reload_if_changed()
+        entry = self._games.get(package_name)
+        return entry if isinstance(entry, dict) else None
+
+    def all_packages(self) -> dict[str, dict[str, Any]]:
+        self.reload_if_changed()
+        return dict(self._games)

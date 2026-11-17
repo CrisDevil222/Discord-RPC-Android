@@ -1,0 +1,202 @@
+"""Session state machine coordinating ADB polling, grace period, detectors, and Discord RPC."""
+
+from __future__ import annotations
+
+import time
+from typing import Callable, Optional
+
+from core.adb_client import AdbClient, DeviceSnapshot
+from core.config import AppConfig, GameRegistry
+from core.metadata_resolver import GameMetadata, MetadataResolver
+from core.presence import PresenceManager
+from core.screen_grabber import ScreenGrabber
+from core.vision import (
+    VisionEngine,
+    compute_frame_signature,
+    frames_changed,
+    normalize_frame_for_vision,
+)
+from detectors import create_detector
+from detectors.base import BaseGameDetector
+from detectors.generic import GenericGameDetector
+
+
+class RpcSessionController:
+    """Coordinates foreground detection, grace-period handling, vision updates, and Discord RPC."""
+
+    def __init__(
+        self,
+        config: AppConfig,
+        adb: AdbClient,
+        resolver: MetadataResolver,
+        presence: PresenceManager,
+        vision: Optional[VisionEngine] = None,
+        screen_grabber: Optional[ScreenGrabber] = None,
+        logger: Callable[[str], None] = print,
+    ) -> None:
+        self.config = config
+        self.adb = adb
+        self.resolver = resolver
+        self.presence = presence
+        self.vision = vision
+        self.screen_grabber = screen_grabber
+        self.log = logger
+
+        self.active_package: Optional[str] = None
+        self.active_meta: Optional[GameMetadata] = None
+        self.active_detector: Optional[BaseGameDetector] = None
+        self.session_start_ts: Optional[float] = None
+        self.away_since_ts: Optional[float] = None
+        self.last_vision_ts: float = 0.0
+        self.last_ocr_ts: float = 0.0
+        self.last_frame_sig = None
+        self.last_logged_pkg: str = ""
+        self.last_logged_state: str = ""
+        self.known_games: set[str] = set()
+        self.last_games_refresh_ts: float = 0.0
+
+    def refresh_known_games(self, now: Optional[float] = None, force: bool = False) -> None:
+        ts = now if now is not None else time.time()
+        if not force and (ts - self.last_games_refresh_ts) < 60.0:
+            return
+        games = self.adb.get_installed_game_packages()
+        if games:
+            self.known_games = games
+        self.last_games_refresh_ts = ts
+
+    def _clear_session(self, reason: str) -> None:
+        if self.active_package is not None:
+            self.log(f"[RPC] Đã dừng hiển thị ({reason}).")
+        if self.active_detector is not None:
+            self.active_detector.reset()
+        if self.screen_grabber is not None:
+            self.screen_grabber.stop_managed()
+        self.presence.clear()
+        self.active_package = None
+        self.active_meta = None
+        self.active_detector = None
+        self.session_start_ts = None
+        self.away_since_ts = None
+        self.last_frame_sig = None
+        self.last_ocr_ts = 0.0
+        self.last_logged_state = ""
+
+    def _format_device_tag(self, snapshot: DeviceSnapshot) -> str:
+        parts: list[str] = []
+        if self.config.display.show_device_info and snapshot.device_model:
+            parts.append(snapshot.device_model)
+        if self.config.display.show_battery and snapshot.battery_level is not None:
+            parts.append(f"{snapshot.battery_level}%")
+        return " • ".join(parts)
+
+    def _handle_away(self, now: float, reason: str) -> None:
+        if self.active_package is None:
+            return
+        if self.away_since_ts is None:
+            self.away_since_ts = now
+            return
+        if (now - self.away_since_ts) >= min(6.0, self.config.grace_period_sec):
+            if self.screen_grabber is not None:
+                self.screen_grabber.stop_managed()
+        if (now - self.away_since_ts) >= self.config.grace_period_sec:
+            self._clear_session(reason)
+
+    def tick(self, now: Optional[float] = None) -> None:
+        """Execute one polling cycle."""
+        ts = now if now is not None else time.time()
+
+        try:
+            snapshot = self.adb.get_device_snapshot()
+        except PermissionError as exc:
+            self.log(f"[!] {exc}")
+            self._handle_away(ts, "chưa cấp quyền ADB")
+            return
+
+        if snapshot is None:
+            self._handle_away(ts, "mất kết nối ADB")
+            return
+
+        if not snapshot.is_screen_on or not snapshot.foreground_package:
+            self._handle_away(ts, "màn hình tắt")
+            return
+
+        pkg = snapshot.foreground_package
+        if pkg != self.last_logged_pkg:
+            self.log(f"[System] App hiện tại: {pkg}")
+            self.last_logged_pkg = pkg
+
+        if pkg in self.config.ignore_packages:
+            return
+
+        self.refresh_known_games(now=ts)
+        meta = self.resolver.resolve(pkg, self.known_games)
+
+        if not meta.is_game:
+            self._handle_away(ts, f"chuyển sang {pkg}")
+            return
+
+        # Back in game (or continuing game)
+        self.away_since_ts = None
+
+        if pkg != self.active_package:
+            if self.active_detector is not None:
+                self.active_detector.reset()
+            self.active_package = pkg
+            self.active_meta = meta
+            self.active_detector = create_detector(meta, vision=self.vision)
+            if isinstance(self.active_detector, GenericGameDetector) and self.screen_grabber is not None:
+                self.screen_grabber.stop_managed()
+            self.session_start_ts = ts
+            self.last_vision_ts = 0.0
+            self.last_ocr_ts = 0.0
+            self.last_frame_sig = None
+            self.last_logged_state = ""
+            self.log(f"[+] Phát hiện game: {meta.name} (detector={meta.detector})")
+
+        assert self.active_detector is not None
+        frame = None
+        should_run_vision = (
+            self.config.vision.enabled
+            and not isinstance(self.active_detector, GenericGameDetector)
+            and (ts - self.last_vision_ts) >= self.config.vision.interval_sec
+        )
+        if should_run_vision:
+            raw_frame = (
+                self.screen_grabber.capture()
+                if self.screen_grabber is not None
+                else self.adb.capture_screen_bgr()
+            )
+            self.last_vision_ts = ts
+            normalized_frame = normalize_frame_for_vision(raw_frame, max_width=1280)
+            sig = compute_frame_signature(normalized_frame)
+            if normalized_frame is not None and (
+                self.last_frame_sig is None
+                or frames_changed(self.last_frame_sig, sig)
+                or (ts - self.last_ocr_ts) >= 12.0
+            ):
+                frame = normalized_frame
+                self.last_frame_sig = sig
+                self.last_ocr_ts = ts
+
+        device_tag = self._format_device_tag(snapshot)
+        out = self.active_detector.analyze(frame, meta, device_tag=device_tag)
+
+        if out.reset_timer and self.config.display.reset_timer_on_match:
+            self.session_start_ts = ts
+
+        if out.state != self.last_logged_state:
+            self.log(f"[RPC] {out.details} | {out.state}")
+            self.last_logged_state = out.state
+
+        self.presence.update(
+            details=out.details,
+            state=out.state,
+            large_image=out.large_image,
+            large_text=out.large_text,
+            small_image=out.small_image,
+            small_text=out.small_text,
+            large_url=out.large_url,
+            start_time=self.session_start_ts,
+            party_id=out.party_id,
+            party_size=out.party_size,
+        )

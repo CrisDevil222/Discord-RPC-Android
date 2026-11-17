@@ -1,0 +1,54 @@
+{
+  "client_id": "YOUR-CLIENT-ID",
+  "adb_path": "",
+  "connection_mode": "auto",
+  "phone_ip": "",
+  "phone_port": 5555,
+  "check_interval_sec": 1.5,
+  "grace_period_sec": 45,
+  "auto_detect_games": true,
+  "play_store_country": "vn",
+  "play_store_lang": "vi",
+  "vision": {
+    "enabled": true,
+    "interval_sec": 1.5,
+    "ocr_lang": "vi",
+    "save_debug_crops": false,
+    "scrcpy": {
+      "mode": "auto",
+      "path": "",
+      "window_title": "",
+      "auto_launch": false,
+      "hidden": true,
+      "max_size": 1024,
+      "max_fps": 2
+    }
+  },
+  "display": {
+    "status_display_type": "details",
+    "show_device_info": true,
+    "show_battery": true,
+    "reset_timer_on_match": false,
+    "fallback_image": "default"
+  },
+  "ignore_packages": [
+    "com.android.systemui",
+    "com.android.permissioncontroller",
+    "com.google.android.permissioncontroller",
+    "com.vng.inputmethod.labankey",
+    "com.google.android.inputmethod.latin",
+    "com.vivo.gamewatch",
+    "com.vivo.gamecube",
+    "com.vivo.smartmultiwindow",
+    "com.vivo.floatingball",
+    "com.facebook.orca"
+  ],
+  "home_packages": [
+    "com.bbk.launcher2",
+    "com.android.launcher",
+    "com.android.launcher3",
+    "com.google.android.apps.nexuslauncher",
+    "com.miui.home",
+    "com.sec.android.app.launcher"
+  ]
+}

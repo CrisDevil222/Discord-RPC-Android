@@ -1,0 +1,65 @@
+{
+  "game_key": "mlbb",
+  "display_name": "Mobile Legends: Bang Bang",
+  "calibrated": true,
+  "reference_resolution": [920, 414],
+  "rois": {
+    "lobby_mode_header": [0.10, 0.005, 0.44, 0.11],
+    "lobby_start_btn": [0.24, 0.78, 0.98, 0.96],
+    "rank_badge": [0.10, 0.32, 0.22, 0.56],
+    "rank_text": [0.10, 0.44, 0.22, 0.58],
+    "loading_header": [0.22, 0.02, 0.78, 0.15],
+    "match_scoreboard": [0.66, 0.00, 0.96, 0.12]
+  },
+  "templates": {
+    "lobby_anchor": "assets/templates/mlbb/lobby_anchor.png",
+    "match_hud": "assets/templates/mlbb/match_hud.png",
+    "ranks_dir": "assets/templates/mlbb/ranks"
+  },
+  "ranks": [
+    {"name": "Chiến Binh", "aliases": ["chiến binh", "warrior"], "has_stars": true},
+    {"name": "Tinh Nhuệ", "aliases": ["tinh nhuệ", "elite"], "has_stars": true},
+    {"name": "Cao Thủ", "aliases": ["cao thủ", "master"], "has_stars": true},
+    {"name": "Đại Cao Thủ", "aliases": ["đại cao thủ", "grandmaster"], "has_stars": true},
+    {"name": "Sử Thi", "aliases": ["sử thi", "epic"], "has_stars": true},
+    {"name": "Huyền Thoại", "aliases": ["huyền thoại", "legend"], "has_stars": true},
+    {"name": "Thần Thoại", "aliases": ["thần thoại", "mythic"], "has_stars": true},
+    {"name": "Thần Thoại Vinh Quang", "aliases": ["vinh quang", "mythical honor"], "has_stars": true},
+    {"name": "Thần Thoại Vinh Dự", "aliases": ["vinh dự", "mythical glory"], "has_stars": true},
+    {"name": "Thần Thoại Bất Diệt", "aliases": ["bất diệt", "mythical immortal"], "has_stars": true}
+  ],
+  "modes": {
+    "Đấu Xếp Hạng": ["xếp hạng", "ranked"],
+    "Đấu Thường": ["cổ điển", "co dien", "classic", "đấu thường"],
+    "Hỗn Chiến": ["hỗn chiến", "brawl"],
+    "Magic Chess": ["magic chess", "magic chess: go go"],
+    "Đấu Với Máy": ["đấu với máy", "tự do", "vs ai"]
+  },
+  "lobby_keywords": [
+    "vào trận",
+    "phòng chiêu mộ",
+    "start",
+    "bắt đầu",
+    "enter",
+    "tìm trận",
+    "mời"
+  ],
+  "mode_select_keywords": [
+    "tổng quan chiến trận",
+    "tổng quan",
+    "nhập id phòng"
+  ],
+  "ignore_header_words": [
+    "cài đặt",
+    "settings",
+    "gần đây",
+    "offline",
+    "id:",
+    "lv.",
+    "cấp",
+    "tổng quan",
+    "nhập id"
+  ],
+  "pick_keywords": ["ban", "pick", "cấm", "chọn", "lock in"],
+  "match_keywords": ["fps", "ms"]
+}

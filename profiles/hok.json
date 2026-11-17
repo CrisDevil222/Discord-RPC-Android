@@ -1,0 +1,69 @@
+{
+  "game_key": "hok",
+  "display_name": "Honor of Kings",
+  "calibrated": true,
+  "reference_resolution": [920, 414],
+  "rois": {
+    "lobby_mode_header": [0.10, 0.005, 0.34, 0.11],
+    "lobby_start_btn": [0.55, 0.78, 0.98, 0.98],
+    "rank_badge": [0.08, 0.36, 0.24, 0.62],
+    "rank_text": [0.08, 0.54, 0.25, 0.67],
+    "loading_header": [0.22, 0.02, 0.78, 0.15],
+    "match_scoreboard": [0.66, 0.00, 0.96, 0.12]
+  },
+  "templates": {
+    "lobby_anchor": "assets/templates/hok/lobby_anchor.png",
+    "match_hud": "assets/templates/hok/match_hud.png",
+    "ranks_dir": "assets/templates/hok/ranks"
+  },
+  "ranks": [
+    {"name": "Đồng", "aliases": ["đồng", "dong", "bronze"], "has_stars": true},
+    {"name": "Bạc", "aliases": ["bạc", "bac", "silver"], "has_stars": true},
+    {"name": "Vàng", "aliases": ["vàng", "vang", "gold"], "has_stars": true},
+    {"name": "Bạch Kim", "aliases": ["bạch kim", "bach kim", "platinum"], "has_stars": true},
+    {"name": "Kim Cương", "aliases": ["kim cương", "kim cuong", "diamond"], "has_stars": true},
+    {"name": "Tinh Anh", "aliases": ["tinh anh", "veteran", "master"], "has_stars": true},
+    {"name": "Cao Thủ", "aliases": ["cao thủ", "cao thu", "grandmaster", "king"], "has_stars": true},
+    {"name": "Sử Thi", "aliases": ["sử thi", "su thi", "mythic", "epic"], "has_stars": true},
+    {"name": "Truyền Thuyết", "aliases": ["truyền thuyết", "truyen thuyet", "legend"], "has_stars": true}
+  ],
+  "modes": {
+    "Đấu Hạng": ["đấu hạng", "ranked", "rank match", "ranked match"],
+    "Đấu Thường 5v5": ["đội 5v5", "5v5 thường", "hẻm anh hùng", "normal 5v5", "hero's gorge"],
+    "Đỉnh Cao": ["đỉnh cao", "peak tournament"],
+    "Giải Trí": ["arcade", "1v1", "2v2", "3v3", "infinite brawl"]
+  },
+  "lobby_keywords": [
+    "tìm trận đấu",
+    "tìm trận",
+    "bắt đầu",
+    "start",
+    "matchmaking",
+    "ranked",
+    "invite",
+    "find match",
+    "mời"
+  ],
+  "home_keywords": [
+    "hòm đồ",
+    "vượt qua",
+    "cửa hàng",
+    "garuda",
+    "royal",
+    "honor royale",
+    "cấp "
+  ],
+  "ignore_header_words": [
+    "recent",
+    "adjust",
+    "settings",
+    "offline",
+    "id:",
+    "lv.",
+    "cấp",
+    "hội ngộ",
+    "nhóm"
+  ],
+  "pick_keywords": ["ban", "pick", "cấm", "chọn", "lock", "select hero", "confirm"],
+  "match_keywords": ["fps", "ms"]
+}
