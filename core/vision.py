@@ -223,6 +223,52 @@ class VisionEngine:
             logging.getLogger("RapidOCR").setLevel(logging.ERROR)
         return self._ocr
 
+    def read_boxes(
+        self,
+        crop: np.ndarray,
+        min_score: float = 0.45,
+        preprocess_mode: str = "default",
+    ) -> list[tuple[str, float, tuple[float, float, float, float]]]:
+        """Run OCR on an image crop and return `[(text, confidence, (nx1, ny1, nx2, ny2)), ...]`."""
+        if crop is None or crop.size == 0:
+            return []
+        ocr = self._get_ocr()
+        if ocr is None:
+            return []
+
+        prepared = preprocess_for_ocr(crop, mode=preprocess_mode)
+        ph, pw = prepared.shape[:2]
+        if ph <= 0 or pw <= 0:
+            return []
+
+        output = ocr(prepared, box_thresh=0.35)
+        txts = getattr(output, "txts", None)
+        scores = getattr(output, "scores", None)
+        boxes = getattr(output, "boxes", None)
+        if not txts:
+            return []
+
+        results: list[tuple[str, float, tuple[float, float, float, float]]] = []
+        for idx, txt in enumerate(txts):
+            score = float(scores[idx]) if scores is not None and idx < len(scores) else 1.0
+            cleaned = str(txt).strip()
+            if not cleaned or score < min_score:
+                continue
+            if boxes is not None and idx < len(boxes):
+                poly = boxes[idx]
+                xs = [float(pt[0]) / pw for pt in poly]
+                ys = [float(pt[1]) / ph for pt in poly]
+                bbox = (
+                    max(0.0, min(1.0, min(xs))),
+                    max(0.0, min(1.0, min(ys))),
+                    max(0.0, min(1.0, max(xs))),
+                    max(0.0, min(1.0, max(ys))),
+                )
+            else:
+                bbox = (0.0, 0.0, 1.0, 1.0)
+            results.append((cleaned, score, bbox))
+        return results
+
     def read_lines(
         self,
         crop: np.ndarray,
@@ -245,7 +291,7 @@ class VisionEngine:
 
         results: list[tuple[str, float]] = []
         for idx, txt in enumerate(txts):
-            score = float(scores[idx]) if scores and idx < len(scores) else 1.0
+            score = float(scores[idx]) if scores is not None and idx < len(scores) else 1.0
             cleaned = str(txt).strip()
             if cleaned and score >= min_score:
                 results.append((cleaned, score))

@@ -7,38 +7,69 @@ from typing import Optional
 
 import cv2
 import numpy as np
+from rapidfuzz import fuzz
 
 from core.metadata_resolver import GameMetadata
-from core.vision import contains_any_keyword, crop_roi, fuzzy_match_dict, is_landscape
+from core.vision import (
+    contains_any_keyword,
+    crop_roi,
+    fuzzy_match_dict,
+    is_landscape,
+    strip_accents,
+)
 from detectors.base import BaseGameDetector, PresenceOutput
 
 
 _SQUAD_COUNT_RE = re.compile(r"\b([1-4])\s*/\s*([1-4])\b")
 _MATCHMAKING_TIMER_RE = re.compile(r"(?:^|\s)(0\d\s*:\s*\d{2})\b")
 _LOADING_PCT_RE = re.compile(r"\b\d{1,3}\s*%")
+_VERSION_OR_DATE_RE = re.compile(r"\b(?:20\d{2}[-/]\d{1,2}|\d+\.\d+\.\d+)\b")
+# Matches e.g. "TPP 4", "TPP4", "TPP | 44", "TPP | 2 4" (taking the last team digit 1/2/4)
 _TEAM_DIGIT_RE = re.compile(
-    r"\b(?:T\s*P\s*P|F\s*P\s*P|TPP|FPP|TP|FP)(?=\b|[0-9|/:])[^0-9]{0,14}[0-9]{0,2}([124])\b"
+    r"\b(?:T\s*P\s*P|F\s*P\s*P|TPP|FPP|TP|FP)(?=\b|[0-9|/:])[^0-9A-Za-z]{0,12}(?:[0-9]{1,2}\s+)?[0-9]{0,2}([124])(?=\b|[^0-9])"
 )
 _AUTO_MATCH_NOISE_RE = re.compile(
-    r"(?:tắt|bật|tat|bat)?\s*(?:lấp|lap|láp)?\s*(?:đầy|day|đấy|đây|dy)?\s*(?:đội|doi|đôi|dôi|b[oô]i|bor)|auto[-\s]*matching",
+    r"(?:tắt|bật|tat|bat)?\s*(?:lấp|lap|láp|lập)?\s*(?:đầy|day|đấy|đây|dy|bay)?\s*(?:đội|doi|đôi|dôi|b[oô]i|bor|dor)|auto[-\s]*matching",
     re.IGNORECASE,
 )
+_DISTANCE_MARKER_RE = re.compile(r"^\d+\s*(?:m|km|ms|s|%|fps)\b", re.IGNORECASE)
 _SIZE_TO_MODE = {1: "Solo", 2: "Duo", 4: "Squad"}
 _TEAMMATE_CONTROL_NOISE = (
     "tự động",
     "tu dong",
+    "tu bong",
+    "tu oong",
+    "ty dong",
+    "nhảy",
+    "nhay",
     "chạy",
     "liên tục",
     "bung dù",
     "độ cao",
     "tốc độ",
-    "triệu hồi",
+    "lần triệu hồi",
+    "lan trieu",
     "km/giờ",
     "tất cả",
     "mét",
     "chiến đấu",
+    "hộp đồ",
+    "đã nhặt",
+    "theo sau",
+    "nhấn giữ",
 )
 _LOBBY_WATERMARK_NOISE = ("kho đồ", "xưởng", "huyết sắc", "mùa giải")
+_RANKED_NOISE = (
+    "không xếp hạng",
+    "khong xep hang",
+    "khong xep",
+    "không xếp",
+    "unranked",
+    "xếp hạng",
+    "xep hang",
+    "xp hang",
+    "ranked",
+)
 
 
 class PubgMobileDetector(BaseGameDetector):
@@ -50,26 +81,49 @@ class PubgMobileDetector(BaseGameDetector):
         self.play_mode: str = ""
         self.map_name: str = ""
         self.is_themed_event: bool = False
+        self.event_name: str = ""
         self.ranked_label: str = ""
         self.team_mode: str = ""
         self.max_team_size: int = 4
         self.team_count: Optional[int] = None
-        self._pending_team_count: Optional[int] = None
         self.perspective: str = ""
         self.match_locked: bool = False
+
+        # Stabilizers
+        self._pending_team_mode: str = ""
+        self._allow_instant_team_switch: bool = True
+        self._from_mode_select: bool = False
+        self._team_count_samples: list[int] = []
+        self._pending_team_count: Optional[int] = None
+        self._pending_team_count_streak: int = 0
+        self._team_count_locked: bool = False
+        self._non_event_wm_streak: int = 0
+        self._pending_dynamic_event: str = ""
 
     def reset(self) -> None:
         self.scene = "UNKNOWN"
         self.play_mode = ""
         self.map_name = ""
         self.is_themed_event = False
+        self.event_name = ""
         self.ranked_label = ""
         self.team_mode = ""
         self.max_team_size = 4
-        self.team_count = None
-        self._pending_team_count = None
         self.perspective = ""
         self.match_locked = False
+        self._pending_team_mode = ""
+        self._allow_instant_team_switch = True
+        self._from_mode_select = False
+        self._non_event_wm_streak = 0
+        self._pending_dynamic_event = ""
+        self._reset_match_teammate_state()
+
+    def _reset_match_teammate_state(self) -> None:
+        self.team_count = None
+        self._team_count_samples = []
+        self._pending_team_count = None
+        self._pending_team_count_streak = 0
+        self._team_count_locked = False
 
     def analyze(
         self,
@@ -91,11 +145,15 @@ class PubgMobileDetector(BaseGameDetector):
             party_id = f"{meta.package}-{self.team_mode or 'team'}"
             party_size = [self.team_count, self.max_team_size]
 
+        large_text = self.map_name or self.play_mode or meta.name
+        if self.map_name and self.event_name and self.event_name.lower() not in self.map_name.lower():
+            large_text = f"{self.map_name} - {self.event_name}"
+
         return PresenceOutput(
             details=meta.name,
             state=state_text,
             large_image=meta.icon_url,
-            large_text=self.map_name or self.play_mode or meta.name,
+            large_text=large_text,
             small_text=device_tag,
             large_url=meta.store_url,
             party_id=party_id,
@@ -108,26 +166,44 @@ class PubgMobileDetector(BaseGameDetector):
 
         if self._detect_lobby(frame):
             if self.scene != "LOBBY":
-                self.team_count = None
-                self._pending_team_count = None
+                self._reset_match_teammate_state()
+                self._non_event_wm_streak = 0
+                self._pending_dynamic_event = ""
+                if self._from_mode_select:
+                    # User visited Mode Select and may have switched team mode or toggled themed mode
+                    self._allow_instant_team_switch = True
+                    self.is_themed_event = False
+                    self.event_name = ""
             self.scene = "LOBBY"
             self.match_locked = False
             self._read_lobby_details(frame)
+            self._from_mode_select = False
             return
 
         if self._detect_mode_select(frame):
+            if self.scene == "IN_MATCH":
+                self._reset_match_teammate_state()
             self.scene = "MODE_SELECT"
             self.match_locked = False
+            self._from_mode_select = True
             return
 
-        if self._detect_match(frame):
+        is_match, prefetched_wm = self._detect_match(frame)
+        if is_match:
+            if self.scene != "IN_MATCH":
+                self._reset_match_teammate_state()
+                self._non_event_wm_streak = 0
+                self._pending_dynamic_event = ""
             self.scene = "IN_MATCH"
             self.match_locked = True
-            self._read_match_watermark(frame)
+            self._from_mode_select = False
+            self._read_match_watermark(frame, prefetched_lines=prefetched_wm)
             self._read_match_teammates(frame)
             return
 
         if self._detect_loading(frame):
+            if self.scene == "IN_MATCH":
+                self._reset_match_teammate_state()
             self.scene = "LOADING"
             return
 
@@ -143,7 +219,13 @@ class PubgMobileDetector(BaseGameDetector):
             return True
 
         text = self.vision.read_text(crop, preprocess_mode="bright_text")
-        if _LOADING_PCT_RE.search(text) or "utc" in text.lower():
+        low = text.lower()
+        if (
+            _LOADING_PCT_RE.search(text)
+            or "utc" in low
+            or "hdr" in low
+            or _VERSION_OR_DATE_RE.search(text)
+        ):
             return False
         if contains_any_keyword(text, self.profile.get("lobby_keywords", [])):
             return True
@@ -161,7 +243,47 @@ class PubgMobileDetector(BaseGameDetector):
             text = self.vision.read_text(crop_roi(frame, roi), preprocess_mode="bright_text")
         return contains_any_keyword(text, self.profile.get("mode_select_keywords", []))
 
-    def _detect_match(self, frame: np.ndarray) -> bool:
+    def _ocr_watermark_lines(self, frame: np.ndarray) -> list[tuple[str, float]]:
+        """Read bottom-right in-match watermark lines cleanly (supports both real VisionEngine and legacy mocks)."""
+        assert self.vision is not None
+        roi = self.get_roi("match_map_watermark")
+        if not roi:
+            return []
+        crop = crop_roi(frame, roi)
+        if crop.size == 0:
+            return []
+
+        if hasattr(self.vision, "read_boxes"):
+            boxed = self.vision.read_boxes(crop, min_score=0.45, preprocess_mode="bright_text")
+            if isinstance(boxed, list):
+                lines = [(txt, sc) for txt, sc, _ in boxed if len(re.sub(r"[^0-9A-Za-zÀ-ỹ]+", "", txt)) >= 3]
+                if not lines or not any(
+                    fuzzy_match_dict(txt, self.profile.get("maps", {}), score_cutoff=84.0) for txt, _ in lines
+                ):
+                    boxed_def = self.vision.read_boxes(crop, min_score=0.45, preprocess_mode="default")
+                    if isinstance(boxed_def, list):
+                        def_lines = [
+                            (txt, sc)
+                            for txt, sc, _ in boxed_def
+                            if len(re.sub(r"[^0-9A-Za-zÀ-ỹ]+", "", txt)) >= 3
+                        ]
+                        if def_lines:
+                            # Prefer whichever pass recognized a map, else merge
+                            if any(
+                                fuzzy_match_dict(txt, self.profile.get("maps", {}), score_cutoff=84.0)
+                                for txt, _ in def_lines
+                            ):
+                                return def_lines
+                            lines = lines or def_lines
+                return lines
+
+        # Legacy mock fallback (tests mocking read_text)
+        wm_text = self.vision.read_text(crop, preprocess_mode="bright_text")
+        if not wm_text:
+            wm_text = self.vision.read_text(crop, preprocess_mode="default")
+        return [(wm_text, 0.9)] if wm_text else []
+
+    def _detect_match(self, frame: np.ndarray) -> tuple[bool, Optional[list[tuple[str, float]]]]:
         assert self.vision is not None
         for roi_key in ("match_alive", "match_alive_alt"):
             roi = self.get_roi(roi_key)
@@ -171,40 +293,174 @@ class PubgMobileDetector(BaseGameDetector):
             if roi_key == "match_alive":
                 tmpl = self.get_template_path("match_alive_icon")
                 if tmpl and self.vision.match_template(crop, tmpl) > 0:
-                    return True
+                    return True, None
 
             text = self.vision.read_text(crop, preprocess_mode="default")
             if not text:
                 text = self.vision.read_text(crop, preprocess_mode="bright_text")
             if contains_any_keyword(text, self.profile.get("match_keywords", [])):
-                return True
+                return True, None
 
-        wm_roi = self.get_roi("match_map_watermark")
-        if wm_roi:
-            wm_crop = crop_roi(frame, wm_roi)
-            wm_text = self.vision.read_text(wm_crop, preprocess_mode="bright_text")
-            if not wm_text:
-                wm_text = self.vision.read_text(wm_crop, preprocess_mode="default")
+        wm_lines = self._ocr_watermark_lines(frame)
+        if wm_lines:
+            joined = " ".join(txt for txt, _ in wm_lines)
             if (
-                wm_text
-                and not contains_any_keyword(wm_text, _LOBBY_WATERMARK_NOISE, score_cutoff=80.0)
-                and fuzzy_match_dict(wm_text, self.profile.get("maps", {}), score_cutoff=84.0)
+                not contains_any_keyword(joined, _LOBBY_WATERMARK_NOISE, score_cutoff=80.0)
+                and fuzzy_match_dict(joined, self.profile.get("maps", {}), score_cutoff=84.0)
             ):
-                self._parse_mode_text(wm_text, preserve_existing=True, lock_ranked=True)
-                return True
-        return False
+                return True, wm_lines
+        return False, None
 
-    def _read_match_watermark(self, frame: np.ndarray) -> None:
-        assert self.vision is not None
-        roi = self.get_roi("match_map_watermark")
-        if not roi:
+    def _read_match_watermark(
+        self,
+        frame: np.ndarray,
+        prefetched_lines: Optional[list[tuple[str, float]]] = None,
+    ) -> None:
+        lines = prefetched_lines if prefetched_lines is not None else self._ocr_watermark_lines(frame)
+        if not lines:
             return
-        crop = crop_roi(frame, roi)
-        text = self.vision.read_text(crop, preprocess_mode="bright_text")
-        if not text:
-            text = self.vision.read_text(crop, preprocess_mode="default")
-        if text and not contains_any_keyword(text, _LOBBY_WATERMARK_NOISE, score_cutoff=80.0):
-            self._parse_mode_text(text, preserve_existing=True, lock_ranked=True)
+        joined = " ".join(txt for txt, _ in lines)
+        if contains_any_keyword(joined, _LOBBY_WATERMARK_NOISE, score_cutoff=80.0):
+            return
+        self._parse_watermark_lines(lines)
+
+    def _parse_watermark_lines(self, lines: list[tuple[str, float]]) -> None:
+        """Parse in-match bottom-right watermark (`<Event> - <Map> - <Ranked>` or `<Map> - <Ranked>`)."""
+        maps = self.profile.get("maps", {})
+        joined = " ".join(txt for txt, _ in lines)
+
+        # Prefer the single line containing the map (avoids adjacent HUD button noise like 'IZ'/'IL')
+        best_line = joined
+        best_score = max((sc for _, sc in lines), default=0.8)
+        matched_map: Optional[str] = None
+        for txt, sc in lines:
+            m = fuzzy_match_dict(txt, maps, score_cutoff=84.0)
+            if m:
+                matched_map = m
+                best_line = txt
+                best_score = sc
+                break
+        if matched_map is None:
+            matched_map = fuzzy_match_dict(joined, maps, score_cutoff=84.0)
+
+        if matched_map:
+            self.map_name = matched_map
+
+        # Lock ranked label once established in-match so OCR noise ("Khiang Xp Hang") never flips Unranked -> Ranked
+        if not self.ranked_label:
+            if contains_any_keyword(joined, ["khong xep", "không xếp", "unranked"], score_cutoff=80.0):
+                self.ranked_label = "Không Xếp Hạng"
+            elif contains_any_keyword(joined, ["xếp hạng", "xep hang", "xp hang", "ranked"], score_cutoff=78.0):
+                self.ranked_label = "Xếp Hạng"
+
+        # 1) Match known themed events on full watermark line
+        matched_event = self._match_themed_event(best_line, score_cutoff=80.0)
+        if not matched_event and best_line != joined:
+            matched_event = self._match_themed_event(joined, score_cutoff=80.0)
+        if matched_event:
+            self.event_name = matched_event
+            self.is_themed_event = True
+            self._non_event_wm_streak = 0
+            self._pending_dynamic_event = ""
+            return
+
+        # 2) Inspect dash-separated structure: `<Event> - <Map> - <Ranked>` vs `<Map> - <Ranked>`
+        if matched_map:
+            segments = [seg.strip(" <>•:|/()") for seg in re.split(r"[-–—|]", best_line) if seg.strip(" <>•:|/()")]
+            map_idx = -1
+            for idx, seg in enumerate(segments):
+                if fuzzy_match_dict(seg, {matched_map: maps.get(matched_map, [])}, score_cutoff=80.0):
+                    map_idx = idx
+                    break
+
+            if map_idx > 0:
+                prefix = " - ".join(segments[:map_idx]).strip()
+                prefix_event = self._match_themed_event(prefix, score_cutoff=76.0)
+                if prefix_event:
+                    self.event_name = prefix_event
+                    self.is_themed_event = True
+                    self._non_event_wm_streak = 0
+                    self._pending_dynamic_event = ""
+                    return
+
+                event_kws = self.profile.get("event_keywords", [])
+                if event_kws and contains_any_keyword(prefix, event_kws, score_cutoff=78.0):
+                    self.is_themed_event = True
+                    self._non_event_wm_streak = 0
+                    return
+
+                if self._is_valid_dynamic_event_name(prefix):
+                    self._non_event_wm_streak = 0
+                    if self._pending_dynamic_event == prefix or (best_score >= 0.85 and not self.event_name):
+                        self.event_name = prefix[:32]
+                        self.is_themed_event = True
+                        self._pending_dynamic_event = ""
+                    else:
+                        self._pending_dynamic_event = prefix
+                    return
+
+            elif map_idx == 0:
+                event_kws = self.profile.get("event_keywords", [])
+                if event_kws and contains_any_keyword(best_line, event_kws, score_cutoff=80.0):
+                    self.is_themed_event = True
+                    self._non_event_wm_streak = 0
+                else:
+                    # Clean non-event watermark (`Livik - Xếp Hạng` / `Nusa - Không Xếp Hạng`)
+                    self._non_event_wm_streak += 1
+                    self._pending_dynamic_event = ""
+                    if self._non_event_wm_streak >= 2:
+                        self.event_name = ""
+                        self.is_themed_event = False
+                return
+
+        # 3) Generic event keyword fallback
+        event_kws = self.profile.get("event_keywords", [])
+        if event_kws and contains_any_keyword(best_line, event_kws, score_cutoff=80.0):
+            self.is_themed_event = True
+            self._non_event_wm_streak = 0
+
+    def _match_themed_event(self, text: str, score_cutoff: float = 80.0) -> Optional[str]:
+        themed_events = self.profile.get("themed_events", {})
+        if not themed_events or not text:
+            return None
+        hit = fuzzy_match_dict(text, themed_events, score_cutoff=score_cutoff)
+        if hit:
+            return hit
+
+        # Space-collapsed fuzzy check handles merged OCR like "Sö ThiBäng Gid" -> "Sử Thi Băng Giá"
+        collapsed_text = re.sub(r"[^a-z0-9]+", "", strip_accents(text))
+        if len(collapsed_text) < 6:
+            return None
+        best_label: Optional[str] = None
+        best_score = 0.0
+        min_collapsed_cutoff = max(score_cutoff, 82.0)
+        for canonical, aliases in themed_events.items():
+            for alias in (canonical, *aliases):
+                collapsed_alias = re.sub(r"[^a-z0-9]+", "", strip_accents(alias))
+                if len(collapsed_alias) < 7 or len(collapsed_text) < int(len(collapsed_alias) * 0.7):
+                    continue
+                score = float(fuzz.partial_ratio(collapsed_alias, collapsed_text))
+                if score >= min_collapsed_cutoff and score > best_score:
+                    best_score = score
+                    best_label = canonical
+        return best_label
+
+    def _is_valid_dynamic_event_name(self, prefix: str) -> bool:
+        cleaned = prefix.strip(" <>•:|/()-")
+        if len(cleaned) < 4:
+            return False
+        letters = sum(1 for ch in cleaned if ch.isalpha())
+        if letters < 4 or (letters / max(1, len(cleaned.replace(" ", "")))) < 0.6:
+            return False
+        if contains_any_keyword(cleaned, _RANKED_NOISE, score_cutoff=80.0):
+            return False
+        if contains_any_keyword(cleaned, _LOBBY_WATERMARK_NOISE, score_cutoff=80.0):
+            return False
+        if fuzzy_match_dict(cleaned, self.profile.get("play_modes", {}), score_cutoff=82.0):
+            return False
+        if fuzzy_match_dict(cleaned, self.profile.get("maps", {}), score_cutoff=82.0):
+            return False
+        return True
 
     def _detect_loading(self, frame: np.ndarray) -> bool:
         assert self.vision is not None
@@ -215,7 +471,11 @@ class PubgMobileDetector(BaseGameDetector):
 
         tmpl = self.get_template_path("loading_badge")
         if tmpl and self.vision.match_template(crop, tmpl) > 0:
-            self._parse_mode_text(self.vision.read_text(crop, preprocess_mode="bright_text"), preserve_existing=True)
+            text = self.vision.read_text(crop, preprocess_mode="bright_text")
+            if text and not self.map_name:
+                matched_map = fuzzy_match_dict(text, self.profile.get("maps", {}), score_cutoff=84.0)
+                if matched_map:
+                    self.map_name = matched_map
             return True
 
         text = self.vision.read_text(crop, preprocess_mode="bright_text")
@@ -227,7 +487,10 @@ class PubgMobileDetector(BaseGameDetector):
             text, self.profile.get("loading_keywords", []), score_cutoff=88.0
         )
         if is_loading:
-            self._parse_mode_text(text, preserve_existing=True, lock_ranked=True)
+            if not self.map_name:
+                matched_map = fuzzy_match_dict(text, self.profile.get("maps", {}), score_cutoff=84.0)
+                if matched_map:
+                    self.map_name = matched_map
             return True
         return False
 
@@ -272,40 +535,222 @@ class PubgMobileDetector(BaseGameDetector):
 
     def _read_match_teammates(self, frame: np.ndarray) -> None:
         assert self.vision is not None
-        if self.team_mode == "Solo":
+        if self.team_mode == "Solo" or self.max_team_size == 1:
             self.team_count = 1
             self._pending_team_count = None
+            self._pending_team_count_streak = 0
             return
 
         roi = self.get_roi("match_teammates")
         if not roi:
             return
         crop = crop_roi(frame, roi)
-        lines = self.vision.read_lines(crop, min_score=0.55, preprocess_mode="bright_text")
+        if crop.size == 0:
+            return
+
+        # Upscale narrow left teammate panel 2x so tiny 8-10px player names become crisp for OCR
+        ch, cw = crop.shape[:2]
+        ocr_crop = (
+            cv2.resize(crop, (cw * 2, ch * 2), interpolation=cv2.INTER_CUBIC)
+            if cw < 320
+            else crop
+        )
+
+        candidate: Optional[int] = None
+        if hasattr(self.vision, "read_boxes"):
+            boxed = self.vision.read_boxes(ocr_crop, min_score=0.50, preprocess_mode="bright_text")
+            if isinstance(boxed, list):
+                candidate = self._count_teammate_rows_from_boxes(boxed, roi)
+            else:
+                candidate = self._count_teammate_rows_from_lines(
+                    self.vision.read_lines(ocr_crop, min_score=0.55, preprocess_mode="bright_text")
+                )
+        else:
+            candidate = self._count_teammate_rows_from_lines(
+                self.vision.read_lines(ocr_crop, min_score=0.55, preprocess_mode="bright_text")
+            )
+
+        if candidate is not None:
+            self._update_team_count_stable(candidate)
+
+    def _is_teammate_noise(self, txt: str, score: float, fx1: float = 0.02) -> bool:
+        cleaned = txt.strip()
+        if not cleaned or "/" in cleaned or cleaned.isdigit():
+            return True
+        if _DISTANCE_MARKER_RE.match(cleaned):
+            return True
+        alnum = re.sub(r"[^0-9A-Za-zÀ-ỹ]+", "", cleaned)
+        if len(alnum) < 2 or alnum.isdigit():
+            return True
+        if len(alnum) == 2 and (score < 0.68 or fx1 > 0.060):
+            return True
+        if contains_any_keyword(cleaned, _TEAMMATE_CONTROL_NOISE, score_cutoff=82.0):
+            return True
+        return False
+
+    def _count_teammate_rows_from_boxes(
+        self,
+        boxed: list[tuple[str, float, tuple[float, float, float, float]]],
+        roi: list[float],
+    ) -> Optional[int]:
+        """Filter by teammate HUD geometry, cluster same-row split boxes, and select the contiguous stack."""
+        rx1, ry1, rx2, ry2 = roi
+        rw = max(1e-6, rx2 - rx1)
+        rh = max(1e-6, ry2 - ry1)
+
+        valid_boxes: list[tuple[float, float, str]] = []  # (cy, fx1, text)
+        for txt, score, (bx1, by1, _bx2, by2) in boxed:
+            fx1 = rx1 + bx1 * rw
+            fy1 = ry1 + by1 * rh
+            fy2 = ry1 + by2 * rh
+            fh = fy2 - fy1
+            # Real PUBG teammate name bars are ~1.2%-4.5% of frame height (rejects 3D map text & jump button)
+            if fh < 0.010 or fh > 0.049:
+                continue
+            if fx1 > 0.095:
+                continue
+            if self._is_teammate_noise(txt, score, fx1):
+                continue
+            valid_boxes.append(((fy1 + fy2) * 0.5, fx1, txt.strip()))
+
+        if not valid_boxes:
+            return None
+
+        # Cluster boxes on the same horizontal row (e.g. "Kirito" + "Hoàng" split horizontally -> 1 player)
+        valid_boxes.sort(key=lambda item: item[0])
+        rows: list[tuple[float, list[str]]] = []
+        for cy, _fx1, txt in valid_boxes:
+            if rows and abs(cy - rows[-1][0]) <= 0.026:
+                prev_cy, prev_txts = rows[-1]
+                prev_txts.append(txt)
+                # Update running mean y
+                rows[-1] = ((prev_cy * (len(prev_txts) - 1) + cy) / len(prev_txts), prev_txts)
+            else:
+                rows.append((cy, [txt]))
+
+        # Filter merged row text against multi-word HUD noise
+        clean_row_ys = [
+            cy
+            for cy, txts in rows
+            if not contains_any_keyword(" ".join(txts), _TEAMMATE_CONTROL_NOISE, score_cutoff=82.0)
+        ]
+        if not clean_row_ys:
+            return None
+
+        # Partition into contiguous vertical teammate stacks (rejects far-away stray labels)
+        stacks: list[list[float]] = []
+        for cy in clean_row_ys:
+            if stacks and (cy - stacks[-1][-1]) <= 0.115:
+                stacks[-1].append(cy)
+            else:
+                stacks.append([cy])
+
+        # Prefer largest stack; tie-break by proximity to typical teammate band (y ~ 0.34)
+        best_stack = max(
+            stacks,
+            key=lambda st: (len(st), -abs((sum(st) / len(st)) - 0.34)),
+        )
+        return max(1, min(self.max_team_size, len(best_stack)))
+
+    def _count_teammate_rows_from_lines(self, lines: list[tuple[str, float]]) -> Optional[int]:
         players = [
             txt
-            for txt, _ in lines
-            if len(txt.strip()) >= 3
-            and "/" not in txt
-            and not txt.strip().isdigit()
-            and not contains_any_keyword(txt, _TEAMMATE_CONTROL_NOISE, score_cutoff=80.0)
+            for txt, score in lines
+            if len(txt.strip()) >= 3 and not self._is_teammate_noise(txt, score, fx1=0.02)
         ]
-        if players:
-            candidate = max(1, min(self.max_team_size, len(players)))
-            if self.team_count is None:
-                self.team_count = candidate
-                self._pending_team_count = None
-            elif candidate == self.team_count:
-                self._pending_team_count = None
-            elif self._pending_team_count == candidate:
-                self.team_count = candidate
-                self._pending_team_count = None
+        if not players:
+            return None
+        return max(1, min(self.max_team_size, len(players)))
+
+    def _update_team_count_stable(self, candidate: int) -> None:
+        """Asymmetric hysteresis + match lock so Squad 2/4 never jumps on transient OCR drops/noise."""
+        candidate = max(1, min(self.max_team_size, candidate))
+        self._team_count_samples.append(candidate)
+        if len(self._team_count_samples) > 20:
+            self._team_count_samples.pop(0)
+
+        if self.team_count is None:
+            self.team_count = candidate
+            self._pending_team_count = None
+            self._pending_team_count_streak = 0
+        elif candidate == self.team_count:
+            self._pending_team_count = None
+            self._pending_team_count_streak = 0
+            if self._team_count_samples.count(self.team_count) >= 6:
+                self._team_count_locked = True
+        else:
+            if self._pending_team_count == candidate:
+                self._pending_team_count_streak += 1
             else:
                 self._pending_team_count = candidate
+                self._pending_team_count_streak = 1
 
-            if self.team_count >= 3 and not self.team_mode:
-                self.max_team_size = 4
-                self.team_mode = "Squad"
+            # Missing a teammate on bright sky/snow is far more common than a false extra row
+            if self._team_count_locked:
+                required = 6
+            elif candidate > self.team_count:
+                required = 2
+            else:
+                required = 4
+
+            if self._pending_team_count_streak >= required:
+                self.team_count = candidate
+                self._pending_team_count = None
+                self._pending_team_count_streak = 0
+                self._team_count_locked = False
+
+        if self.team_count is not None and self.team_count >= 3 and not self.team_mode:
+            self.max_team_size = 4
+            self.team_mode = "Squad"
+
+    def _apply_lobby_team_mode(self, mode_name: str, max_size: int) -> None:
+        """Apply Lobby team mode with 2-frame anti-flicker once established."""
+        if (
+            not self.team_mode
+            or self._allow_instant_team_switch
+            or mode_name == self.team_mode
+        ):
+            self.team_mode = mode_name
+            self.max_team_size = max_size
+            self._pending_team_mode = ""
+            self._allow_instant_team_switch = False
+            return
+
+        if self._pending_team_mode == mode_name:
+            self.team_mode = mode_name
+            self.max_team_size = max_size
+            self._pending_team_mode = ""
+        else:
+            self._pending_team_mode = mode_name
+
+    def _extract_team_size_from_lobby(self, text: str, raw_lines: Optional[list[str]]) -> Optional[int]:
+        """Extract team size (1/2/4) from Lobby mode card top row (`TPP | 4`), avoiding map-row digits."""
+        if raw_lines:
+            # Inspect perspective-bearing lines first (optionally paired with a trailing standalone digit line)
+            for idx, line in enumerate(raw_lines):
+                up = line.upper()
+                if any(p in up for p in ("TPP", "FPP", "TP", "FP")):
+                    probe = up
+                    if idx + 1 < len(raw_lines):
+                        nxt = raw_lines[idx + 1].strip()
+                        if nxt.isdigit() and len(nxt) <= 2:
+                            probe = f"{up} {nxt}"
+                    m = _TEAM_DIGIT_RE.search(probe)
+                    if m:
+                        return int(m.group(1))
+
+        m = _TEAM_DIGIT_RE.search(text.upper())
+        if m:
+            return int(m.group(1))
+
+        if raw_lines and any(p in text.upper() for p in self.profile.get("perspective_modes", [])):
+            for line in raw_lines:
+                cleaned = line.strip()
+                if cleaned in ("1", "2", "4"):
+                    return int(cleaned)
+                if cleaned.isdigit() and len(cleaned) == 2 and cleaned[-1] in ("1", "2", "4"):
+                    return int(cleaned[-1])
+        return None
 
     def _parse_mode_text(
         self,
@@ -315,92 +760,120 @@ class PubgMobileDetector(BaseGameDetector):
         lock_ranked: bool = False,
     ) -> None:
         play_modes = self.profile.get("play_modes", {})
-        if play_modes and (not preserve_existing or not self.play_mode):
+        if play_modes:
             matched_play = fuzzy_match_dict(text, play_modes, score_cutoff=76.0)
-            if matched_play:
+            if matched_play and (self.scene == "LOBBY" or not preserve_existing or not self.play_mode):
                 self.play_mode = matched_play
 
         maps = self.profile.get("maps", {})
         matched_map = fuzzy_match_dict(text, maps, score_cutoff=76.0)
-        if matched_map and (not preserve_existing or not self.map_name or self.scene != "LOADING"):
+        prev_map = self.map_name
+        map_changed = False
+        if matched_map and (self.scene == "LOBBY" or not preserve_existing or not self.map_name or self.scene != "LOADING"):
+            map_changed = bool(prev_map and matched_map != prev_map)
             self.map_name = matched_map
 
+        # Event detection: never keep an old event stuck after changing maps in Lobby
+        matched_event = self._match_themed_event(text, score_cutoff=80.0)
         event_kws = self.profile.get("event_keywords", [])
-        if event_kws:
-            found_event = contains_any_keyword(text, event_kws, score_cutoff=80.0)
-            if found_event or not preserve_existing:
-                self.is_themed_event = found_event
+        found_event = bool(matched_event) or (bool(event_kws) and contains_any_keyword(text, event_kws, score_cutoff=80.0))
+        if matched_event:
+            self.event_name = matched_event
+            self.is_themed_event = True
+        elif found_event:
+            self.is_themed_event = True
+            if map_changed:
+                self.event_name = ""
+        elif map_changed or not preserve_existing:
+            self.is_themed_event = False
+            self.event_name = ""
 
         if not lock_ranked or not self.ranked_label:
             if contains_any_keyword(text, ["khong xep", "không xếp", "unranked"], score_cutoff=80.0):
                 self.ranked_label = "Không Xếp Hạng"
             elif contains_any_keyword(text, ["xếp hạng", "xep hang", "xp hang", "ranked"], score_cutoff=78.0):
                 self.ranked_label = "Xếp Hạng"
-            elif not preserve_existing:
+            elif map_changed or not preserve_existing:
                 self.ranked_label = ""
 
         if not matched_map and raw_lines:
             fallback_map = self._extract_dynamic_map_label(raw_lines)
             if fallback_map:
+                if prev_map and fallback_map != prev_map:
+                    self.is_themed_event = False
+                    self.event_name = ""
                 self.map_name = fallback_map
 
         # Remove "Tắt Lấp Đầy Đội" before matching team mode so "Đội" never false-triggers "Duo"
         cleaned_team_text = _AUTO_MATCH_NOISE_RE.sub(" ", text)
-        team_modes = self.profile.get("team_modes", {})
-        team_alias_map = {k: v.get("aliases", []) for k, v in team_modes.items()}
-        matched_team = fuzzy_match_dict(cleaned_team_text, team_alias_map, score_cutoff=82.0)
-        if matched_team:
-            self.team_mode = matched_team
-            self.max_team_size = int(team_modes[matched_team].get("max_size", 4))
-
         upper = text.upper()
         for p_mode in self.profile.get("perspective_modes", []):
             if p_mode in upper:
                 self.perspective = p_mode
                 break
 
-        # PUBG Mobile VN lobby mode card shows e.g. "TPP | 4" or standalone "1"/"2"/"4" line
-        digit_match = _TEAM_DIGIT_RE.search(upper)
-        if digit_match:
-            size = int(digit_match.group(1))
-            self.max_team_size = size
-            self.team_mode = _SIZE_TO_MODE.get(size, self.team_mode)
-        elif raw_lines:
-            for line in raw_lines:
-                cleaned = line.strip()
-                if cleaned in ("1", "2", "4"):
-                    size = int(cleaned)
+        # PUBG Mobile VN lobby mode card shows e.g. "TPP | 4", "TPP4", or "TPP | 2 4"
+        extracted_size = self._extract_team_size_from_lobby(text, raw_lines)
+        if extracted_size is not None:
+            mode_name = _SIZE_TO_MODE.get(extracted_size, self.team_mode)
+            if self.scene == "LOBBY":
+                self._apply_lobby_team_mode(mode_name, extracted_size)
+            else:
+                self.max_team_size = extracted_size
+                self.team_mode = mode_name
+        else:
+            team_modes = self.profile.get("team_modes", {})
+            team_alias_map = {k: v.get("aliases", []) for k, v in team_modes.items()}
+            matched_team = fuzzy_match_dict(cleaned_team_text, team_alias_map, score_cutoff=82.0)
+            if matched_team:
+                size = int(team_modes[matched_team].get("max_size", 4))
+                if self.scene == "LOBBY":
+                    self._apply_lobby_team_mode(matched_team, size)
+                else:
+                    self.team_mode = matched_team
                     self.max_team_size = size
-                    self.team_mode = _SIZE_TO_MODE.get(size, self.team_mode)
-                    break
 
-        ratio_match = _SQUAD_COUNT_RE.search(text)
-        if ratio_match:
-            cur_n, max_n = int(ratio_match.group(1)), int(ratio_match.group(2))
-            self.max_team_size = max_n
-            self.team_count = min(cur_n, max_n)
+        if self.scene == "LOBBY":
+            ratio_match = _SQUAD_COUNT_RE.search(cleaned_team_text)
+            if ratio_match:
+                cur_n, max_n = int(ratio_match.group(1)), int(ratio_match.group(2))
+                if max_n in (2, 4) and cur_n <= max_n:
+                    self.max_team_size = max_n
+                    self.team_count = cur_n
 
     @staticmethod
     def _extract_dynamic_map_label(raw_lines: list[str]) -> str:
         """Fallback parser extracting an unlisted map/mode name from lobby_mode_card lines."""
         ignore = (
+            "lấp đầy đội",
             "lập đầy đội",
+            "lap day doi",
             "auto-matching",
             "tpp",
             "fpp",
             "cổ điển",
+            "co dien",
+            "c dien",
+            "c din",
+            "ca din",
             "classic",
             "không xếp hạng",
+            "khong xep hang",
             "xếp hạng",
+            "xep hang",
+            "xp hang",
             "unranked",
             "ranked",
         )
         for line in reversed(raw_lines):
-            for segment in reversed(re.split(r"[|\-/]", line)):
+            stripped_line = _AUTO_MATCH_NOISE_RE.sub(" ", line)
+            for segment in reversed(re.split(r"[|\-/]", stripped_line)):
                 cleaned = segment.strip(" <>•:")
                 if len(cleaned) < 3 or cleaned.isdigit():
                     continue
-                if contains_any_keyword(cleaned, ignore, score_cutoff=82.0):
+                if sum(1 for ch in cleaned if ch.isalpha()) < 3:
+                    continue
+                if contains_any_keyword(cleaned, ignore, score_cutoff=78.0):
                     continue
                 return cleaned[:40]
         return ""
@@ -418,28 +891,48 @@ class PubgMobileDetector(BaseGameDetector):
         else:
             return f"Đang chơi • {device_tag}" if device_tag else "Đang chơi trên Android"
 
-        if self.map_name or self.play_mode:
+        def build_mode_segment(include_play_mode: bool) -> str:
             mode_parts: list[str] = []
-            if self.play_mode and self.play_mode.lower() not in (self.map_name or "").lower():
+            if (
+                include_play_mode
+                and self.play_mode
+                and self.play_mode.lower() not in (self.map_name or "").lower()
+            ):
                 mode_parts.append(self.play_mode)
             if self.map_name:
-                map_part = f"{self.map_name} (Sự kiện)" if self.is_themed_event else self.map_name
+                if self.event_name and self.event_name.lower() not in self.map_name.lower():
+                    map_part = f"{self.map_name} ({self.event_name})"
+                elif self.is_themed_event:
+                    map_part = f"{self.map_name} (Sự kiện)"
+                else:
+                    map_part = self.map_name
                 mode_parts.append(map_part)
-            elif self.is_themed_event:
+            elif self.event_name:
+                mode_parts.append(self.event_name)
+            elif self.is_themed_event and mode_parts:
                 mode_parts[-1] = f"{mode_parts[-1]} (Sự kiện)"
             if self.ranked_label:
                 mode_parts.append(self.ranked_label)
-            parts.append(" - ".join(mode_parts))
+            return " - ".join(mode_parts)
 
+        tail_parts: list[str] = []
         if self.team_mode == "Solo":
-            parts.append("Solo")
+            tail_parts.append("Solo")
         elif self.team_count is not None:
             label = self.team_mode or "Team"
-            parts.append(f"{label} {self.team_count}/{self.max_team_size}")
+            tail_parts.append(f"{label} {self.team_count}/{self.max_team_size}")
         elif self.team_mode:
-            parts.append(self.team_mode)
+            tail_parts.append(self.team_mode)
 
         if self.perspective:
-            parts.append(self.perspective)
+            tail_parts.append(self.perspective)
 
-        return " • ".join(parts)
+        if self.map_name or self.play_mode or self.event_name:
+            mode_seg = build_mode_segment(include_play_mode=True)
+            candidate = " • ".join([*parts, mode_seg, *tail_parts]) if mode_seg else " • ".join([*parts, *tail_parts])
+            if len(candidate.encode("utf-8")) > 128 and self.play_mode:
+                mode_seg = build_mode_segment(include_play_mode=False)
+                candidate = " • ".join([*parts, mode_seg, *tail_parts]) if mode_seg else " • ".join([*parts, *tail_parts])
+            return candidate
+
+        return " • ".join([*parts, *tail_parts])

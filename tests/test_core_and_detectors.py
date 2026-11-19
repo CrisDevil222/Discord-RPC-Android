@@ -340,6 +340,158 @@ class VisionAndDetectorTests(unittest.TestCase):
         self.assertEqual(det3.scene, "LOBBY")  # stays LOBBY, never false-switches to LOADING or WOW
         self.assertIn("Cổ Điển - Livik - Xếp Hạng", out_rules.state)
 
+    def test_pubg_detector_squad_2_player_stability_and_box_clustering(self) -> None:
+        fake_vision = MagicMock()
+        fake_vision.match_template.return_value = 0.0
+        det = PubgMobileDetector(vision=fake_vision, profile_name="pubg_mobile")
+        meta = GameMetadata(package="com.vng.pubgmobile", name="PUBG Mobile VN", is_game=True, detector="pubg_mobile")
+        frame = np.zeros((576, 1280, 3), dtype=np.uint8)
+
+        # Lobby: "TPP 2 4" (silhouette icon read as 2 before 4) must stay Squad (4), not Duo (2)!
+        fake_vision.read_text.return_value = "BẮT ĐẦU"
+        fake_vision.read_lines.return_value = [
+            ("Tắt Lấp Đầy Đội | TPP 2 4", 0.90),
+            ("Cổ Điển - Xếp Hạng | Erangel", 0.92),
+        ]
+        out_lobby = det.analyze(frame, meta)
+        self.assertEqual(det.team_mode, "Squad")
+        self.assertEqual(det.max_team_size, 4)
+        self.assertEqual(out_lobby.state, "Ở sảnh • Cổ Điển - Erangel - Xếp Hạng • Squad • TPP")
+
+        # Single-frame Lobby OCR glitch reading "TPP 2" must NOT flicker Squad -> Duo
+        fake_vision.read_lines.return_value = [
+            ("Tắt Lấp Đầy Đội | TPP 2", 0.85),
+            ("Cổ Điển - Xếp Hạng | Erangel", 0.92),
+        ]
+        det.analyze(frame, meta)
+        self.assertEqual(det.team_mode, "Squad")
+
+        # In-Match: 2 teammates where Player 1 splits into 2 boxes on same Y row, plus noise boxes
+        # ROI match_teammates is [0.005, 0.12, 0.135, 0.56] (rh=0.44, rw=0.13)
+        # Player 1 at fy=0.33..0.355 -> by=0.477..0.534 (split into 2 boxes!)
+        # Player 2 at fy=0.38..0.405 -> by=0.591..0.648
+        # Giant 3D text at fy=0.35..0.50 -> by=0.523..0.864 (fh=0.15 > 0.049 -> rejected!)
+        # Jump button "Tu Bông Nhay" at fy=0.48..0.538 -> by=0.818..0.950 (fh=0.058 + noise -> rejected!)
+        # Distance marker "18m" at fy=0.52..0.55 -> rejected!
+        two_player_boxes = [
+            ("Kirito", 0.88, (0.10, 0.477, 0.28, 0.534)),
+            ("Hoàng", 0.86, (0.30, 0.480, 0.48, 0.536)),
+            ("BanBe99", 0.90, (0.10, 0.591, 0.45, 0.648)),
+            ("setotreet", 0.83, (0.00, 0.523, 0.90, 0.864)),
+            ("Tu Bông Nhay", 0.92, (0.25, 0.818, 0.85, 0.950)),
+            ("18m", 0.99, (0.18, 0.910, 0.35, 0.975)),
+        ]
+        one_player_boxes = [
+            ("Kirito - Hoàng", 0.85, (0.10, 0.477, 0.48, 0.534)),
+        ]
+        three_player_boxes = [
+            ("Kirito - Hoàng", 0.85, (0.10, 0.477, 0.48, 0.534)),
+            ("BanBe99", 0.90, (0.10, 0.591, 0.45, 0.648)),
+            ("StrayNoise", 0.80, (0.10, 0.700, 0.45, 0.755)),
+        ]
+
+        def step_in_match(tm_boxes: list) -> str:
+            fake_vision.read_text.side_effect = [
+                "",  # lobby_start_btn
+                "",  # mode_select default
+                "",  # mode_select bright
+                "Số Người Chơi 88",  # match_alive
+            ]
+            # Watermark read_boxes + teammate read_boxes
+            fake_vision.read_boxes.side_effect = [
+                [("Siü ThrBäng Gia-Erangel- Xép Hang", 0.85, (0.2, 0.3, 0.95, 0.9))],
+                tm_boxes,
+            ]
+            return det.analyze(frame, meta).state
+
+        # First match frame -> immediately Squad 2/4 + Sử Thi Băng Giá
+        s1 = step_in_match(two_player_boxes)
+        self.assertEqual(s1, "Trong trận • Cổ Điển - Erangel (Sử Thi Băng Giá) - Xếp Hạng • Squad 2/4 • TPP")
+
+        # 3 transient occlusion frames where only 1 player is readable must NOT drop to 1/4!
+        for _ in range(3):
+            self.assertIn("Squad 2/4", step_in_match(one_player_boxes))
+
+        # 1 transient noise spike to 3 must NOT jump to 3/4!
+        self.assertIn("Squad 2/4", step_in_match(three_player_boxes))
+
+        # 5 more clean frames lock 2/4 (total 6 observations); then even 5 occlusion frames stay 2/4!
+        for _ in range(5):
+            self.assertIn("Squad 2/4", step_in_match(two_player_boxes))
+        self.assertTrue(det._team_count_locked)
+        for _ in range(5):
+            self.assertIn("Squad 2/4", step_in_match(one_player_boxes))
+
+    def test_pubg_detector_event_map_names_reset_and_daytime_utc_guard(self) -> None:
+        fake_vision = MagicMock()
+        fake_vision.match_template.return_value = 0.0
+        det = PubgMobileDetector(vision=fake_vision, profile_name="pubg_mobile")
+        meta = GameMetadata(package="com.vng.pubgmobile", name="PUBG Mobile VN", is_game=True, detector="pubg_mobile")
+        frame = np.zeros((576, 1280, 3), dtype=np.uint8)
+
+        # Match 1: Event Erangel ("Sử Thi Băng Giá") with adjacent icon noise "IL"
+        fake_vision.read_text.side_effect = [
+            "4.7.0.21770 2026-11-19 05:45",  # Daytime UTC bar must NOT trigger Lobby!
+            "",
+            "",
+            "Còn 92 Hạ Gục 0",
+        ]
+        fake_vision.read_boxes.side_effect = [
+            [("IL", 0.60, (0.1, 0.1, 0.2, 0.3)), ("Sö ThiBäng Gid-Erangel- Xép Hang", 0.87, (0.2, 0.5, 0.98, 0.95))],
+            [("Kirito", 0.85, (0.1, 0.48, 0.45, 0.54)), ("DongDoi", 0.85, (0.1, 0.59, 0.45, 0.65))],
+        ]
+        out1 = det.analyze(frame, meta)
+        self.assertEqual(det.scene, "IN_MATCH")
+        self.assertEqual(det.event_name, "Sử Thi Băng Giá")
+        self.assertEqual(out1.large_text, "Erangel - Sử Thi Băng Giá")
+        self.assertIn("Erangel (Sử Thi Băng Giá)", out1.state)
+
+        # Return to Lobby & switch to Nusa Unranked -> event MUST clear (no sticky "Nusa (Sự kiện)"!)
+        fake_vision.read_text.side_effect = None
+        fake_vision.read_text.return_value = "BẮT ĐẦU"
+        fake_vision.read_lines.return_value = [
+            ("Tắt Lấp Đầy Đội | TPP 4", 0.90),
+            ("Cổ Điển - Không Xếp Hạng | Nusa", 0.92),
+        ]
+        out_nusa = det.analyze(frame, meta)
+        self.assertEqual(det.scene, "LOBBY")
+        self.assertEqual(det.event_name, "")
+        self.assertFalse(det.is_themed_event)
+        self.assertEqual(out_nusa.state, "Ở sảnh • Cổ Điển - Nusa - Không Xếp Hạng • Squad • TPP")
+
+        # Switch play mode in Lobby from Cổ Điển -> Đấu Trường (Arena) -> play_mode MUST update!
+        fake_vision.read_lines.return_value = [
+            ("Tắt Lấp Đầy Đội | TPP 4", 0.90),
+            ("Đấu Trường | Kho Vũ Khí", 0.90),
+        ]
+        out_arena = det.analyze(frame, meta)
+        self.assertEqual(det.play_mode, "Đấu Trường")
+        self.assertIn("Đấu Trường - Arena (TDM)", out_arena.state)
+
+        # Future unlisted themed event watermark -> dynamically extracted!
+        det_future = PubgMobileDetector(vision=fake_vision, profile_name="pubg_mobile")
+        fake_vision.read_text.side_effect = ["", "", "", "Số Người Chơi 100"]
+        fake_vision.read_boxes.side_effect = [
+            [("Vương Quốc Rồng - Erangel - Xếp Hạng", 0.90, (0.15, 0.5, 0.98, 0.95))],
+            [],
+        ]
+        out_future = det_future.analyze(frame, meta)
+        self.assertEqual(det_future.event_name, "Vương Quốc Rồng")
+        self.assertIn("Erangel (Vương Quốc Rồng)", out_future.state)
+
+        # Non-event watermark (2 frames) clears stale event cleanly
+        for _ in range(2):
+            fake_vision.read_text.side_effect = ["", "", "", "Còn 52 Hạ Gục 0"]
+            fake_vision.read_boxes.side_effect = [
+                [("Livik - Xếp Hạng", 0.94, (0.6, 0.5, 0.98, 0.95))],
+                [],
+            ]
+            out_clean = det_future.analyze(frame, meta)
+        self.assertEqual(det_future.event_name, "")
+        self.assertFalse(det_future.is_themed_event)
+        self.assertNotIn("Vương Quốc Rồng", out_clean.state)
+        self.assertIn("Livik - Xếp Hạng", out_clean.state)
+
     def test_moba_detector_caches_rank_into_match(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             fake_vision = MagicMock()

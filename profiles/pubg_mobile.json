@@ -14,8 +14,8 @@
     "loading_header": [0.05, 0.72, 0.92, 0.86],
     "match_alive": [0.005, 0.005, 0.20, 0.085],
     "match_alive_alt": [0.70, 0.01, 0.88, 0.13],
-    "match_map_watermark": [0.76, 0.93, 0.998, 0.998],
-    "match_teammates": [0.005, 0.09, 0.13, 0.56]
+    "match_map_watermark": [0.62, 0.92, 0.998, 0.998],
+    "match_teammates": [0.005, 0.12, 0.135, 0.56]
   },
   "templates": {
     "lobby_start": "assets/templates/pubg/lobby_start.png",
@@ -42,7 +42,8 @@
       "karakin"
     ],
     "Nusa": [
-      "nusa"
+      "nusa",
+      "nuss"
     ],
     "Rondo": [
       "rondo"
@@ -53,7 +54,14 @@
       "team deathmatch",
       "đấu trường",
       "kho vũ khí",
-      "warehouse"
+      "warehouse",
+      "nhà chứa",
+      "hangar",
+      "tàn tích",
+      "ruins",
+      "santorini",
+      "thư viện",
+      "library"
     ],
     "Metro Royale": [
       "metro",
@@ -66,8 +74,10 @@
     "Sân tập": [
       "training",
       "tập huấn",
+      "khu huấn luyện",
       "sân tập",
       "cheer park",
+      "khu vui chơi",
       "công viên giải trí"
     ]
   },
@@ -80,6 +90,11 @@
       "ca din",
       "c diển",
       "classic"
+    ],
+    "Royale Tối Thượng": [
+      "royale tối thượng",
+      "royale toi thuong",
+      "ultimate royale"
     ],
     "Đấu Trường": [
       "đấu trường",
@@ -97,6 +112,10 @@
     "World of Wonder": [
       "world of wonder",
       "wow"
+    ],
+    "Con Đường Vinh Quang": [
+      "con đường vinh quang",
+      "con duong vinh quang"
     ],
     "Hỏa Lực": [
       "hỏa lực",
@@ -116,9 +135,9 @@
       "sân tập",
       "san tap",
       "training",
-      "tập huấn",
+      "khu huấn luyện",
       "cheer park",
-      "công viên giải trí"
+      "khu vui chơi"
     ]
   },
   "team_modes": {
@@ -154,15 +173,46 @@
     "TPP",
     "FPP"
   ],
+  "themed_events": {
+    "Sử Thi Băng Giá": [
+      "sử thi băng giá",
+      "su thi bang gia",
+      "thi bang gia",
+      "thibang gia",
+      "thibang gid",
+      "thrbang gia",
+      "thrbang gid",
+      "băng giá",
+      "bang gia",
+      "arctic chronicles"
+    ],
+    "Biên Niên Sử Băng Tuyết": [
+      "biên niên sử băng tuyết",
+      "bien nien su bang tuyet",
+      "biên niên sử",
+      "bien nien su",
+      "băng tuyết",
+      "bang tuyet",
+      "băng tụ",
+      "bang tu"
+    ],
+    "Aftermath": [
+      "aftermath",
+      "hậu tận thế",
+      "hau tan the"
+    ]
+  },
   "event_keywords": [
     "chủ đề",
     "sự kiện",
     "themed",
     "event",
     "biên niên sử",
+    "băng tuyết",
     "băng tụ",
     "sử thi băng giá",
-    "băng giá"
+    "băng giá",
+    "arctic chronicles"
   ],
   "mode_select_keywords": [
     "không xếp hạng",
@@ -197,13 +247,11 @@
     "trợ giúp"
   ],
   "loading_keywords": [
-    "ban pan 3",
+    "ban pan",
     "hệ thống an ninh",
-    "he thong an ninh",
     "đang quét",
-    "dang quet",
     "đang tải",
-    "dang tai",
-    "loading"
+    "loading",
+    "mẹo:"
   ]
 }
