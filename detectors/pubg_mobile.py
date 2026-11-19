@@ -99,6 +99,18 @@ class PubgMobileDetector(BaseGameDetector):
         self._team_count_locked: bool = False
         self._non_event_wm_streak: int = 0
         self._pending_dynamic_event: str = ""
+        self._watermark_settled: bool = False
+        self._in_match_tick: int = 0
+
+    @property
+    def is_settled_in_match(self) -> bool:
+        """True once match map, watermark and squad count are locked (enables low-CPU throttling)."""
+        return (
+            self.scene == "IN_MATCH"
+            and bool(self.map_name)
+            and self._watermark_settled
+            and (self.team_mode == "Solo" or self._team_count_locked)
+        )
 
     def reset(self) -> None:
         self.scene = "UNKNOWN"
@@ -116,6 +128,8 @@ class PubgMobileDetector(BaseGameDetector):
         self._from_mode_select = False
         self._non_event_wm_streak = 0
         self._pending_dynamic_event = ""
+        self._watermark_settled = False
+        self._in_match_tick = 0
         self._reset_match_teammate_state()
 
     def _reset_match_teammate_state(self) -> None:
@@ -161,14 +175,45 @@ class PubgMobileDetector(BaseGameDetector):
             reset_timer=reset_timer,
         )
 
+    def _enter_match_frame(
+        self,
+        frame: np.ndarray,
+        prefetched_wm: Optional[list[tuple[str, float]]],
+    ) -> None:
+        if self.scene != "IN_MATCH":
+            self._reset_match_teammate_state()
+            self._non_event_wm_streak = 0
+            self._pending_dynamic_event = ""
+            self._watermark_settled = False
+            self._in_match_tick = 0
+        self.scene = "IN_MATCH"
+        self.match_locked = True
+        self._from_mode_select = False
+        self._in_match_tick += 1
+
+        # Once watermark / squad count are settled, re-verify only periodically to save ~85% OCR CPU
+        if prefetched_wm is not None or not self._watermark_settled or (self._in_match_tick % 5 == 0):
+            self._read_match_watermark(frame, prefetched_lines=prefetched_wm)
+        if not self._team_count_locked or (self._in_match_tick % 5 == 0):
+            self._read_match_teammates(frame)
+
     def _update_state_from_frame(self, frame: np.ndarray) -> None:
         assert self.vision is not None
+
+        # Scene-aware short-circuit: when already IN_MATCH, check match HUD first to skip 3 wasted OCR calls
+        if self.scene == "IN_MATCH":
+            is_match, prefetched_wm = self._detect_match(frame)
+            if is_match:
+                self._enter_match_frame(frame, prefetched_wm)
+                return
 
         if self._detect_lobby(frame):
             if self.scene != "LOBBY":
                 self._reset_match_teammate_state()
                 self._non_event_wm_streak = 0
                 self._pending_dynamic_event = ""
+                self._watermark_settled = False
+                self._in_match_tick = 0
                 if self._from_mode_select:
                     # User visited Mode Select and may have switched team mode or toggled themed mode
                     self._allow_instant_team_switch = True
@@ -183,27 +228,24 @@ class PubgMobileDetector(BaseGameDetector):
         if self._detect_mode_select(frame):
             if self.scene == "IN_MATCH":
                 self._reset_match_teammate_state()
+                self._watermark_settled = False
+                self._in_match_tick = 0
             self.scene = "MODE_SELECT"
             self.match_locked = False
             self._from_mode_select = True
             return
 
-        is_match, prefetched_wm = self._detect_match(frame)
-        if is_match:
-            if self.scene != "IN_MATCH":
-                self._reset_match_teammate_state()
-                self._non_event_wm_streak = 0
-                self._pending_dynamic_event = ""
-            self.scene = "IN_MATCH"
-            self.match_locked = True
-            self._from_mode_select = False
-            self._read_match_watermark(frame, prefetched_lines=prefetched_wm)
-            self._read_match_teammates(frame)
-            return
+        if self.scene != "IN_MATCH":
+            is_match, prefetched_wm = self._detect_match(frame)
+            if is_match:
+                self._enter_match_frame(frame, prefetched_wm)
+                return
 
         if self._detect_loading(frame):
             if self.scene == "IN_MATCH":
                 self._reset_match_teammate_state()
+                self._watermark_settled = False
+                self._in_match_tick = 0
             self.scene = "LOADING"
             return
 
@@ -362,6 +404,7 @@ class PubgMobileDetector(BaseGameDetector):
             self.is_themed_event = True
             self._non_event_wm_streak = 0
             self._pending_dynamic_event = ""
+            self._watermark_settled = bool(self.map_name)
             return
 
         # 2) Inspect dash-separated structure: `<Event> - <Map> - <Ranked>` vs `<Map> - <Ranked>`
@@ -381,12 +424,14 @@ class PubgMobileDetector(BaseGameDetector):
                     self.is_themed_event = True
                     self._non_event_wm_streak = 0
                     self._pending_dynamic_event = ""
+                    self._watermark_settled = True
                     return
 
                 event_kws = self.profile.get("event_keywords", [])
                 if event_kws and contains_any_keyword(prefix, event_kws, score_cutoff=78.0):
                     self.is_themed_event = True
                     self._non_event_wm_streak = 0
+                    self._watermark_settled = True
                     return
 
                 if self._is_valid_dynamic_event_name(prefix):
@@ -395,6 +440,7 @@ class PubgMobileDetector(BaseGameDetector):
                         self.event_name = prefix[:32]
                         self.is_themed_event = True
                         self._pending_dynamic_event = ""
+                        self._watermark_settled = True
                     else:
                         self._pending_dynamic_event = prefix
                     return
@@ -404,6 +450,7 @@ class PubgMobileDetector(BaseGameDetector):
                 if event_kws and contains_any_keyword(best_line, event_kws, score_cutoff=80.0):
                     self.is_themed_event = True
                     self._non_event_wm_streak = 0
+                    self._watermark_settled = True
                 else:
                     # Clean non-event watermark (`Livik - Xếp Hạng` / `Nusa - Không Xếp Hạng`)
                     self._non_event_wm_streak += 1
@@ -411,6 +458,7 @@ class PubgMobileDetector(BaseGameDetector):
                     if self._non_event_wm_streak >= 2:
                         self.event_name = ""
                         self.is_themed_event = False
+                        self._watermark_settled = True
                 return
 
         # 3) Generic event keyword fallback
@@ -548,13 +596,17 @@ class PubgMobileDetector(BaseGameDetector):
         if crop.size == 0:
             return
 
-        # Upscale narrow left teammate panel 2x so tiny 8-10px player names become crisp for OCR
+        # Upscale narrow left teammate panel to >=360px wide so tiny 8-10px player names read crisply
         ch, cw = crop.shape[:2]
-        ocr_crop = (
-            cv2.resize(crop, (cw * 2, ch * 2), interpolation=cv2.INTER_CUBIC)
-            if cw < 320
-            else crop
-        )
+        if cw < 360:
+            scale = max(2.0, 360.0 / max(1, cw))
+            ocr_crop = cv2.resize(
+                crop,
+                (int(round(cw * scale)), int(round(ch * scale))),
+                interpolation=cv2.INTER_CUBIC,
+            )
+        else:
+            ocr_crop = crop
 
         candidate: Optional[int] = None
         if hasattr(self.vision, "read_boxes"):

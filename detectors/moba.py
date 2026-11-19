@@ -95,6 +95,10 @@ class MobaDetector(BaseGameDetector):
         self.current_mode: str = ""
         self.cached_rank: str = self._load_cached_rank()
 
+    @property
+    def is_settled_in_match(self) -> bool:
+        return self.scene == "IN_MATCH"
+
     def reset(self) -> None:
         self.scene = "UNKNOWN"
         self.current_mode = ""

@@ -27,6 +27,10 @@ class CodmDetector(BaseGameDetector):
         self.perspective: str = ""
         self.subtitle: str = ""
 
+    @property
+    def is_settled_in_match(self) -> bool:
+        return self.scene == "IN_MATCH"
+
     def reset(self) -> None:
         self.scene = "UNKNOWN"
         self.main_mode = ""

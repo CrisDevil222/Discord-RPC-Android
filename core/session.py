@@ -56,6 +56,14 @@ class RpcSessionController:
         self.last_logged_state: str = ""
         self.known_games: set[str] = set()
         self.last_games_refresh_ts: float = 0.0
+        self._last_device_active: bool = False
+
+    @property
+    def recommended_sleep_sec(self) -> float:
+        """Return slower idle polling delay when phone is disconnected or screen is OFF."""
+        if not self._last_device_active:
+            return max(self.config.check_interval_sec, self.config.performance.idle_check_interval_sec)
+        return self.config.check_interval_sec
 
     def refresh_known_games(self, now: Optional[float] = None, force: bool = False) -> None:
         ts = now if now is not None else time.time()
@@ -135,6 +143,8 @@ class RpcSessionController:
             "away_since_ts": self.away_since_ts,
             "discord_connected": bool(getattr(self.presence, "_connected", False)),
             "capture_source": (getattr(self.screen_grabber, "_last_source", "") if self.screen_grabber else "adb") or "",
+            "perf_preset": self.config.performance.preset,
+            "settled_in_match": bool(self.active_detector and self.active_detector.is_settled_in_match),
             "error": error,
         }
         try:
@@ -155,14 +165,18 @@ class RpcSessionController:
             return
 
         if snapshot is None:
+            self._last_device_active = False
             self._handle_away(ts, "mất kết nối ADB")
             self._emit_state()
             return
 
         if not snapshot.is_screen_on or not snapshot.foreground_package:
+            self._last_device_active = False
             self._handle_away(ts, "màn hình tắt")
             self._emit_state(snapshot=snapshot)
             return
+
+        self._last_device_active = True
 
         pkg = snapshot.foreground_package
         if pkg != self.last_logged_pkg:
@@ -201,10 +215,15 @@ class RpcSessionController:
 
         assert self.active_detector is not None
         frame = None
+        effective_vision_interval = (
+            max(self.config.vision.interval_sec, self.config.performance.in_match_vision_interval_sec)
+            if self.active_detector.is_settled_in_match
+            else self.config.vision.interval_sec
+        )
         should_run_vision = (
             self.config.vision.enabled
             and not isinstance(self.active_detector, GenericGameDetector)
-            and (ts - self.last_vision_ts) >= self.config.vision.interval_sec
+            and (ts - self.last_vision_ts) >= effective_vision_interval
         )
         if should_run_vision:
             raw_frame = (
@@ -213,12 +232,14 @@ class RpcSessionController:
                 else self.adb.capture_screen_bgr()
             )
             self.last_vision_ts = ts
-            normalized_frame = normalize_frame_for_vision(raw_frame, max_width=1280)
+            target_width = min(1024, max(800, self.config.vision.scrcpy.max_size))
+            normalized_frame = normalize_frame_for_vision(raw_frame, max_width=target_width)
             sig = compute_frame_signature(normalized_frame)
+            rescan_interval = 20.0 if self.active_detector.is_settled_in_match else 12.0
             if normalized_frame is not None and (
                 self.last_frame_sig is None
                 or frames_changed(self.last_frame_sig, sig)
-                or (ts - self.last_ocr_ts) >= 12.0
+                or (ts - self.last_ocr_ts) >= rescan_interval
             ):
                 frame = normalized_frame
                 self.last_frame_sig = sig

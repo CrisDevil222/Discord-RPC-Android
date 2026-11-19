@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -19,6 +20,7 @@ from core.adb_client import AdbClient
 _PW_RENDERFULLCONTENT = 0x00000002
 _PW_CLIENTONLY = 0x00000001
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 
 
 class _BITMAPINFOHEADER(ctypes.Structure):
@@ -66,18 +68,33 @@ def find_scrcpy_executable(configured_path: str = "") -> Optional[str]:
 
 
 def trim_black_letterbox(frame: np.ndarray, threshold: float = 3.0) -> np.ndarray:
-    """Remove solid black SDL letterbox bars if the scrcpy window was resized."""
+    """Remove solid black SDL letterbox bars quickly using strided sampling."""
     if frame is None or frame.size == 0:
         return frame
 
-    gray = frame.mean(axis=2) if frame.ndim == 3 else frame
-    row_active = np.where(gray.mean(axis=1) > threshold)[0]
-    col_active = np.where(gray.mean(axis=0) > threshold)[0]
+    h, w = frame.shape[:2]
+    if h < 50 or w < 50:
+        return frame
+
+    step = 4 if (h >= 200 and w >= 200) else 1
+    sampled = frame[::step, ::step]
+    if sampled.ndim == 3:
+        # Fast uint16 channel sum (avoids allocating full-size float64 array)
+        luma = sampled[:, :, 0].astype(np.uint16) + sampled[:, :, 1] + sampled[:, :, 2]
+        thresh_sum = threshold * 3.0
+    else:
+        luma = sampled
+        thresh_sum = threshold
+
+    row_active = np.where(luma.mean(axis=1) > thresh_sum)[0]
+    col_active = np.where(luma.mean(axis=0) > thresh_sum)[0]
     if row_active.size == 0 or col_active.size == 0:
         return frame
 
-    y1, y2 = int(row_active[0]), int(row_active[-1]) + 1
-    x1, x2 = int(col_active[0]), int(col_active[-1]) + 1
+    y1 = max(0, int(row_active[0]) * step)
+    y2 = min(h, (int(row_active[-1]) + 1) * step)
+    x1 = max(0, int(col_active[0]) * step)
+    x2 = min(w, (int(col_active[-1]) + 1) * step)
     if (y2 - y1) < 50 or (x2 - x1) < 50:
         return frame
     return frame[y1:y2, x1:x2]
@@ -262,6 +279,13 @@ def _apply_hidden_toolwindow_style(hwnd: int, vx: int, vy: int) -> None:
     user32.SetWindowPos(hwnd, 1, vx, vy, 0, 0, 0x0001 | 0x0010 | 0x0020)
 
 
+def _is_hwnd_alive_and_visible(hwnd: Optional[int]) -> bool:
+    if sys.platform != "win32" or not hwnd:
+        return False
+    user32 = ctypes.windll.user32
+    return bool(user32.IsWindow(hwnd) and user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd))
+
+
 class ScreenGrabber:
     """Fetches frames from a live or background scrcpy window, falling back to ADB screencap."""
 
@@ -273,8 +297,10 @@ class ScreenGrabber:
         window_title: str = "",
         auto_launch: bool = False,
         hidden: bool = False,
-        max_size: int = 1024,
-        max_fps: int = 2,
+        max_size: int = 960,
+        max_fps: int = 1,
+        bitrate: str = "1M",
+        low_priority: bool = True,
         logger: Callable[[str], None] = print,
     ) -> None:
         self.adb = adb
@@ -285,19 +311,39 @@ class ScreenGrabber:
         self.hidden = hidden
         self.max_size = max(480, int(max_size))
         self.max_fps = max(1, int(max_fps))
+        self.bitrate = (bitrate or "1M").strip()
+        self.low_priority = bool(low_priority)
         self.log = logger
         self._last_source: str = ""
         self._scrcpy_proc: Optional[subprocess.Popen[bytes]] = None
         self._proc_is_hidden: bool = False
         self._styled_hwnds: set[int] = set()
         self._offscreen_pos: tuple[int, int] = (-3200, -3200)
+        self._cached_user_hwnd: Optional[int] = None
+        self._cached_hidden_hwnd: Optional[int] = None
+        self._last_user_scan_ts: float = 0.0
 
     def _find_user_scrcpy_hwnd(self) -> Optional[int]:
-        return find_scrcpy_window_hwnd(
+        if _is_hwnd_alive_and_visible(self._cached_user_hwnd):
+            return self._cached_user_hwnd
+        self._cached_user_hwnd = None
+        now = time.monotonic()
+        # Avoid scanning every Win32 window on every tick when hidden scrcpy is already active
+        if self._cached_hidden_hwnd and (now - self._last_user_scan_ts) < 10.0:
+            return None
+        self._last_user_scan_ts = now
+        self._cached_user_hwnd = find_scrcpy_window_hwnd(
             self.window_title,
             self.adb.device_model,
             exclude_title=_HIDDEN_WINDOW_TITLE,
         )
+        return self._cached_user_hwnd
+
+    def _find_hidden_scrcpy_hwnd(self) -> Optional[int]:
+        if _is_hwnd_alive_and_visible(self._cached_hidden_hwnd):
+            return self._cached_hidden_hwnd
+        self._cached_hidden_hwnd = find_scrcpy_window_hwnd(_HIDDEN_WINDOW_TITLE)
+        return self._cached_hidden_hwnd
 
     def ensure_scrcpy_running(self) -> bool:
         """Launch scrcpy if auto_launch is enabled and no scrcpy window is active."""
@@ -305,7 +351,7 @@ class ScreenGrabber:
             return False
         if self._find_user_scrcpy_hwnd():
             return True
-        if self.hidden and find_scrcpy_window_hwnd(_HIDDEN_WINDOW_TITLE):
+        if self.hidden and self._find_hidden_scrcpy_hwnd():
             return True
         if not self.auto_launch or not self.scrcpy_path:
             return False
@@ -326,7 +372,7 @@ class ScreenGrabber:
                     "--no-control",
                     f"--max-size={self.max_size}",
                     f"--max-fps={self.max_fps}",
-                    "--video-bit-rate=2M",
+                    f"--video-bit-rate={self.bitrate}",
                     "--window-borderless",
                     f"--window-x={vx}",
                     f"--window-y={vy}",
@@ -338,7 +384,11 @@ class ScreenGrabber:
                 startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
                 startupinfo.wShowWindow = 4  # SW_SHOWNOACTIVATE
 
-        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+        creationflags = 0
+        if sys.platform == "win32":
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            if self.low_priority:
+                creationflags |= _BELOW_NORMAL_PRIORITY_CLASS
         try:
             self._scrcpy_proc = subprocess.Popen(
                 cmd,
@@ -349,7 +399,7 @@ class ScreenGrabber:
                 creationflags=creationflags,
             )
             self._proc_is_hidden = self.hidden
-            kind = "ngầm tốc độ cao" if self.hidden else ""
+            kind = f"ngầm {self.max_fps}fps" if self.hidden else ""
             suffix = f" ({kind})" if kind else ""
             self.log(f"[Vision] Đã bật scrcpy{suffix} cho thiết bị {serial}")
             return True
@@ -366,17 +416,18 @@ class ScreenGrabber:
                 if frame is not None:
                     self._announce_source("scrcpy")
                     return frame
+                self._cached_user_hwnd = None
 
             if self.auto_launch:
                 self.ensure_scrcpy_running()
             if self.hidden:
-                hidden_hwnd = find_scrcpy_window_hwnd(_HIDDEN_WINDOW_TITLE)
+                hidden_hwnd = self._find_hidden_scrcpy_hwnd()
                 if hidden_hwnd:
                     if hidden_hwnd not in self._styled_hwnds:
                         _apply_hidden_toolwindow_style(hidden_hwnd, *self._offscreen_pos)
                         self._styled_hwnds.add(hidden_hwnd)
                     frame = capture_window_bgr(hidden_hwnd)
-                    if frame is not None and float(frame.std()) > 4.0:
+                    if frame is not None and float(frame[::8, ::8].std()) > 4.0:
                         self._announce_source("scrcpy (ngầm)")
                         return frame
 
@@ -402,10 +453,11 @@ class ScreenGrabber:
         if self._proc_is_hidden and self._scrcpy_proc is not None:
             if self._scrcpy_proc.poll() is None:
                 self._scrcpy_proc.terminate()
-                self.log("[Vision] Đã tạm dừng scrcpy ngầm để tiết kiệm pin.")
+                self.log("[Vision] Đã tạm dừng scrcpy ngầm để tiết kiệm pin & CPU.")
             self._scrcpy_proc = None
             self._proc_is_hidden = False
             self._styled_hwnds.clear()
+            self._cached_hidden_hwnd = None
             if self._last_source == "scrcpy (ngầm)":
                 self._last_source = ""
 
@@ -415,3 +467,5 @@ class ScreenGrabber:
         self._scrcpy_proc = None
         self._proc_is_hidden = False
         self._styled_hwnds.clear()
+        self._cached_user_hwnd = None
+        self._cached_hidden_hwnd = None

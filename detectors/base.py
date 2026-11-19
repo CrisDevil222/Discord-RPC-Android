@@ -61,6 +61,11 @@ class BaseGameDetector(ABC):
         rel = templates.get(name)
         return resolve_resource_path(rel) if rel else None
 
+    @property
+    def is_settled_in_match(self) -> bool:
+        """Return True once in-match metadata is stable so vision polling can throttle down."""
+        return False
+
     @abstractmethod
     def analyze(
         self,

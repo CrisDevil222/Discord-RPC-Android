@@ -94,8 +94,8 @@ def preprocess_for_ocr(crop: np.ndarray, mode: str = "default") -> np.ndarray:
         return crop
 
     h, w = crop.shape[:2]
-    if h < 64:
-        scale = max(2.0, 64.0 / max(1, h))
+    if h < 96:
+        scale = max(2.0, 96.0 / max(1, h))
         crop = cv2.resize(crop, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_CUBIC)
 
     if mode == "bright_text":
@@ -177,25 +177,67 @@ def contains_any_keyword(
     return False
 
 
-class VisionEngine:
-    """Lazy-loading OCR and multi-scale OpenCV template matcher."""
+_ORT_SPIN_PATCHED = False
 
-    def __init__(self, ocr_lang: str = "vi") -> None:
+
+def _disable_ort_thread_spinning() -> None:
+    """Prevent ONNX Runtime worker threads from busy-spinning CPU cores between ops."""
+    global _ORT_SPIN_PATCHED
+    if _ORT_SPIN_PATCHED:
+        return
+    try:
+        from rapidocr.inference_engine.onnxruntime import main as ort_main
+
+        orig_init = ort_main.OrtInferSession._init_sess_opts
+
+        @staticmethod
+        def _low_cpu_sess_opts(cfg):
+            sess_opt = orig_init(cfg)
+            try:
+                sess_opt.add_session_config_entry("session.intra_op.allow_spinning", "0")
+                sess_opt.add_session_config_entry("session.inter_op.allow_spinning", "0")
+            except Exception:
+                pass
+            return sess_opt
+
+        ort_main.OrtInferSession._init_sess_opts = _low_cpu_sess_opts
+        _ORT_SPIN_PATCHED = True
+    except Exception:
+        pass
+
+
+class VisionEngine:
+    """Lazy-loading OCR and multi-scale OpenCV template matcher tuned for low CPU overhead."""
+
+    def __init__(self, ocr_lang: str = "vi", ocr_threads: int = 2) -> None:
         self.ocr_lang = ocr_lang.lower().strip()
+        self.ocr_threads = max(1, min(4, int(ocr_threads)))
         self._ocr: Optional[RapidOCR] = None
         self._template_cache: dict[Path, Optional[np.ndarray]] = {}
+        try:
+            cv2.setNumThreads(min(2, self.ocr_threads))
+        except Exception:
+            pass
 
     def _get_ocr(self) -> Optional[RapidOCR]:
         if self._ocr is None and RapidOCR is not None:
             logging.getLogger("RapidOCR").setLevel(logging.ERROR)
-            threads = min(8, max(2, os.cpu_count() or 4))
+            _disable_ort_thread_spinning()
+            threads = max(1, min(4, self.ocr_threads))
+            base_ort = {
+                "Global.use_cls": False,
+                "Global.log_level": "error",
+                "EngineConfig.onnxruntime.intra_op_num_threads": threads,
+                "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+                "EngineConfig.onnxruntime.enable_cpu_mem_arena": False,
+                "Det.limit_type": "max",
+                "Det.limit_side_len": 736,
+            }
             if self.ocr_lang in ("vi", "latin") and OCRVersion is not None and LangRec is not None and ModelType is not None:
                 try:
                     self._ocr = RapidOCR(
                         params={
-                            "Global.use_cls": False,
-                            "Global.log_level": "error",
-                            "EngineConfig.onnxruntime.intra_op_num_threads": threads,
+                            **base_ort,
                             "Det.ocr_version": OCRVersion.PPOCRV6,
                             "Det.model_type": ModelType.TINY,
                             "Rec.ocr_version": OCRVersion.PPOCRV5,
@@ -207,7 +249,7 @@ class VisionEngine:
                     try:
                         self._ocr = RapidOCR(
                             params={
-                                "Global.use_cls": False,
+                                **base_ort,
                                 "Rec.ocr_version": OCRVersion.PPOCRV5,
                                 "Rec.lang_type": LangRec.LATIN,
                                 "Rec.model_type": ModelType.MOBILE,
@@ -217,7 +259,7 @@ class VisionEngine:
                         self._ocr = RapidOCR()
             else:
                 try:
-                    self._ocr = RapidOCR(params={"Global.use_cls": False, "Global.log_level": "error"})
+                    self._ocr = RapidOCR(params=base_ort)
                 except Exception:
                     self._ocr = RapidOCR()
             logging.getLogger("RapidOCR").setLevel(logging.ERROR)

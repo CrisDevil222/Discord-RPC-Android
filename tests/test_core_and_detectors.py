@@ -26,6 +26,7 @@ from core.config import (
     DEFAULT_CLIENT_ID,
     AppConfig,
     GameRegistry,
+    apply_performance_preset,
     ensure_user_config_exists,
     load_config,
     resolve_resource_path,
@@ -34,6 +35,8 @@ from core.config import (
 from core.metadata_resolver import GameMetadata, MetadataResolver
 from core.screen_grabber import find_scrcpy_executable, is_valid_scrcpy_window_candidate, trim_black_letterbox
 from core.session import RpcSessionController
+from core.updater import check_for_updates
+from core.version import is_newer_version, parse_version
 from core.vision import (
     compute_frame_signature,
     crop_roi,
@@ -391,17 +394,27 @@ class VisionAndDetectorTests(unittest.TestCase):
         ]
 
         def step_in_match(tm_boxes: list) -> str:
-            fake_vision.read_text.side_effect = [
-                "",  # lobby_start_btn
-                "",  # mode_select default
-                "",  # mode_select bright
-                "Số Người Chơi 88",  # match_alive
-            ]
-            # Watermark read_boxes + teammate read_boxes
-            fake_vision.read_boxes.side_effect = [
-                [("Siü ThrBäng Gia-Erangel- Xép Hang", 0.85, (0.2, 0.3, 0.95, 0.9))],
-                tm_boxes,
-            ]
+            if det.scene == "IN_MATCH":
+                # Scene-aware short-circuit checks match_alive FIRST (skips lobby + mode_select!)
+                fake_vision.read_text.side_effect = ["Số Người Chơi 88"]
+                if det._watermark_settled and ((det._in_match_tick + 1) % 5 != 0):
+                    fake_vision.read_boxes.side_effect = [tm_boxes]
+                else:
+                    fake_vision.read_boxes.side_effect = [
+                        [("Siü ThrBäng Gia-Erangel- Xép Hang", 0.85, (0.2, 0.3, 0.95, 0.9))],
+                        tm_boxes,
+                    ]
+            else:
+                fake_vision.read_text.side_effect = [
+                    "",  # lobby_start_btn
+                    "",  # mode_select default
+                    "",  # mode_select bright
+                    "Số Người Chơi 88",  # match_alive
+                ]
+                fake_vision.read_boxes.side_effect = [
+                    [("Siü ThrBäng Gia-Erangel- Xép Hang", 0.85, (0.2, 0.3, 0.95, 0.9))],
+                    tm_boxes,
+                ]
             return det.analyze(frame, meta).state
 
         # First match frame -> immediately Squad 2/4 + Sử Thi Băng Giá
@@ -419,6 +432,7 @@ class VisionAndDetectorTests(unittest.TestCase):
         for _ in range(5):
             self.assertIn("Squad 2/4", step_in_match(two_player_boxes))
         self.assertTrue(det._team_count_locked)
+        self.assertTrue(det.is_settled_in_match)
         for _ in range(5):
             self.assertIn("Squad 2/4", step_in_match(one_player_boxes))
 
@@ -447,8 +461,16 @@ class VisionAndDetectorTests(unittest.TestCase):
         self.assertIn("Erangel (Sử Thi Băng Giá)", out1.state)
 
         # Return to Lobby & switch to Nusa Unranked -> event MUST clear (no sticky "Nusa (Sự kiện)"!)
-        fake_vision.read_text.side_effect = None
-        fake_vision.read_text.return_value = "BẮT ĐẦU"
+        # From IN_MATCH, _detect_match runs first (misses on lobby), then _detect_lobby hits!
+        fake_vision.read_text.side_effect = [
+            "",          # match_alive default
+            "",          # match_alive bright
+            "",          # match_alive_alt default
+            "",          # match_alive_alt bright
+            "BẮT ĐẦU",   # lobby_start_btn hit
+        ]
+        fake_vision.read_boxes.side_effect = None
+        fake_vision.read_boxes.return_value = []
         fake_vision.read_lines.return_value = [
             ("Tắt Lấp Đầy Đội | TPP 4", 0.90),
             ("Cổ Điển - Không Xếp Hạng | Nusa", 0.92),
@@ -460,6 +482,8 @@ class VisionAndDetectorTests(unittest.TestCase):
         self.assertEqual(out_nusa.state, "Ở sảnh • Cổ Điển - Nusa - Không Xếp Hạng • Squad • TPP")
 
         # Switch play mode in Lobby from Cổ Điển -> Đấu Trường (Arena) -> play_mode MUST update!
+        fake_vision.read_text.side_effect = None
+        fake_vision.read_text.return_value = "BẮT ĐẦU"
         fake_vision.read_lines.return_value = [
             ("Tắt Lấp Đầy Đội | TPP 4", 0.90),
             ("Đấu Trường | Kho Vũ Khí", 0.90),
@@ -479,9 +503,10 @@ class VisionAndDetectorTests(unittest.TestCase):
         self.assertEqual(det_future.event_name, "Vương Quốc Rồng")
         self.assertIn("Erangel (Vương Quốc Rồng)", out_future.state)
 
-        # Non-event watermark (2 frames) clears stale event cleanly
+        # Non-event watermark (2 frames on a new unsettled match) clears stale event cleanly
+        det_future._watermark_settled = False
         for _ in range(2):
-            fake_vision.read_text.side_effect = ["", "", "", "Còn 52 Hạ Gục 0"]
+            fake_vision.read_text.side_effect = ["Còn 52 Hạ Gục 0"]
             fake_vision.read_boxes.side_effect = [
                 [("Livik - Xếp Hạng", 0.94, (0.6, 0.5, 0.98, 0.95))],
                 [],
@@ -724,6 +749,69 @@ class SessionControllerTests(unittest.TestCase):
             ico_path = ensure_ico_file(Path(tmp) / "app_icon.ico")
             self.assertTrue(ico_path.is_file())
             self.assertEqual(create_brand_icon_image(64).size, (64, 64))
+
+    def test_performance_presets_adaptive_polling_and_updater(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_file = Path(tmp) / "config.json"
+            cfg = AppConfig()
+            apply_performance_preset(cfg, "eco")
+            self.assertEqual(cfg.performance.ocr_threads, 1)
+            self.assertEqual(cfg.vision.scrcpy.max_fps, 1)
+            self.assertEqual(cfg.vision.scrcpy.max_size, 800)
+            self.assertEqual(cfg.performance.in_match_vision_interval_sec, 8.0)
+
+            save_config(cfg, cfg_file)
+            loaded = load_config(cfg_file)
+            self.assertEqual(loaded.performance.preset, "eco")
+            self.assertEqual(loaded.performance.ocr_threads, 1)
+            self.assertEqual(loaded.vision.scrcpy.bitrate, "1M")
+
+            # Idle sleep backs off when disconnected, snaps back when screen is ON
+            adb = MagicMock()
+            adb.get_installed_game_packages.return_value = set()
+            adb.get_device_snapshot.return_value = None
+            games_file = Path(tmp) / "games.json"
+            games_file.write_text("{}", encoding="utf-8")
+            resolver = MetadataResolver(GameRegistry(games_file), auto_detect_games=False, cache_dir=Path(tmp))
+            ctrl = RpcSessionController(loaded, adb, resolver, MagicMock(), vision=None, logger=lambda _: None)
+            ctrl.tick(now=10.0)
+            self.assertEqual(ctrl.recommended_sleep_sec, 5.0)
+            adb.get_device_snapshot.return_value = DeviceSnapshot("dev1", True, "com.bbk.launcher2", "Home", 80, "V2426A")
+            ctrl.tick(now=15.0)
+            self.assertEqual(ctrl.recommended_sleep_sec, 2.5)
+
+        # Semver & updater checks
+        self.assertEqual(parse_version("v2.2.0"), (2, 2, 0))
+        self.assertTrue(is_newer_version("v2.3.0", "2.2.0"))
+        self.assertTrue(is_newer_version("v2.10.0", "2.2.0"))
+        self.assertFalse(is_newer_version("v2.2.0", "2.2.0"))
+        self.assertFalse(is_newer_version("v2.1.9", "2.2.0"))
+
+        fake_resp = MagicMock()
+        fake_resp.__enter__.return_value = fake_resp
+        fake_resp.read.return_value = json.dumps(
+            {
+                "tag_name": "v2.5.0",
+                "html_url": "https://github.com/CrisDevil222/Discord-RPC-Android/releases/tag/v2.5.0",
+                "body": "Tối ưu CPU siêu nhẹ",
+                "assets": [
+                    {
+                        "name": "Discord-RPC-Android.exe",
+                        "url": "https://api.github.com/repos/CrisDevil222/Discord-RPC-Android/releases/assets/123",
+                        "browser_download_url": "https://example.com/Discord-RPC-Android.exe",
+                        "size": 105_000_000,
+                    }
+                ],
+            }
+        ).encode("utf-8")
+        with patch("core.updater.resolve_github_token", return_value=("tok123", "gh-cli")), patch(
+            "core.updater.urllib.request.urlopen", return_value=fake_resp
+        ):
+            info = check_for_updates(current_version="2.2.0")
+            self.assertTrue(info.is_update_available)
+            self.assertEqual(info.latest_version, "2.5.0")
+            self.assertEqual(info.asset_name, "Discord-RPC-Android.exe")
+            self.assertEqual(info.auth_source, "gh-cli")
 
 
 if __name__ == "__main__":

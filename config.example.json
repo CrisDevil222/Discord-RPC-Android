@@ -4,14 +4,17 @@
   "connection_mode": "auto",
   "phone_ip": "",
   "phone_port": 5555,
-  "check_interval_sec": 1.5,
+  "check_interval_sec": 2.0,
   "grace_period_sec": 45,
   "auto_detect_games": true,
+  "auto_start_rpc": true,
+  "start_with_windows": false,
+  "start_minimized": false,
   "play_store_country": "vn",
   "play_store_lang": "vi",
   "vision": {
     "enabled": true,
-    "interval_sec": 1.5,
+    "interval_sec": 2.5,
     "ocr_lang": "vi",
     "save_debug_crops": false,
     "scrcpy": {
@@ -20,9 +23,21 @@
       "window_title": "",
       "auto_launch": true,
       "hidden": true,
-      "max_size": 1024,
-      "max_fps": 2
+      "max_size": 960,
+      "max_fps": 1,
+      "bitrate": "1M"
     }
+  },
+  "performance": {
+    "preset": "balanced",
+    "ocr_threads": 2,
+    "in_match_vision_interval_sec": 6.0,
+    "idle_check_interval_sec": 4.0,
+    "low_priority_process": true
+  },
+  "updates": {
+    "check_on_startup": true,
+    "github_token": ""
   },
   "display": {
     "status_display_type": "details",
