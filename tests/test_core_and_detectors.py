@@ -42,7 +42,7 @@ from core.i18n import (
 from core.metadata_resolver import GameMetadata, MetadataResolver
 from core.screen_grabber import find_scrcpy_executable, is_valid_scrcpy_window_candidate, trim_black_letterbox
 from core.session import RpcSessionController
-from core.updater import check_for_updates
+from core.updater import _clean_env_for_detached_relaunch, check_for_updates
 from core.version import is_newer_version, parse_version
 from core.vision import (
     compute_frame_signature,
@@ -827,6 +827,25 @@ class SessionControllerTests(unittest.TestCase):
             self.assertEqual(info.latest_version, "2.5.0")
             self.assertEqual(info.asset_name, "Discord-RPC-Android.exe")
             self.assertEqual(info.auth_source, "gh-cli")
+
+        # Self-update detached env sanitizer must strip PyInstaller onefile vars so relaunch never hits deleted _MEI
+        dirty_env = {
+            "_PYI_APPLICATION_HOME_DIR": r"C:\Users\Admin\AppData\Local\Temp\_MEI000043582",
+            "_PYI_ARCHIVE_FILE": r"C:\App\Discord-RPC-Android.exe",
+            "_PYI_PARENT_PROCESS_LEVEL": "1",
+            "_MEIPASS2": r"C:\Users\Admin\AppData\Local\Temp\_MEI000043582",
+            "TCL_LIBRARY": r"C:\Users\Admin\AppData\Local\Temp\_MEI000043582\_tcl_data",
+            "PATH": r"C:\Users\Admin\AppData\Local\Temp\_MEI000043582;C:\Windows\System32",
+            "USERNAME": "Admin",
+        }
+        clean_env = _clean_env_for_detached_relaunch(dirty_env)
+        self.assertNotIn("_PYI_APPLICATION_HOME_DIR", clean_env)
+        self.assertNotIn("_PYI_ARCHIVE_FILE", clean_env)
+        self.assertNotIn("_PYI_PARENT_PROCESS_LEVEL", clean_env)
+        self.assertNotIn("_MEIPASS2", clean_env)
+        self.assertNotIn("TCL_LIBRARY", clean_env)
+        self.assertEqual(clean_env["PATH"], r"C:\Windows\System32")
+        self.assertEqual(clean_env["USERNAME"], "Admin")
 
     def test_bilingual_language_switching_garena_name_and_clean_display_migration(self) -> None:
         # 1) games.json uses "Garena Liên Quân Mobile" with generic detector

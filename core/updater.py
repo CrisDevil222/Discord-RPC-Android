@@ -200,6 +200,35 @@ def download_update_asset(
     return destination
 
 
+_PYI_STRIP_EXACT = {"TCL_LIBRARY", "TK_LIBRARY", "PYTHONHOME", "PYTHONPATH"}
+
+
+def _clean_env_for_detached_relaunch(base_env: Optional[dict[str, str]] = None) -> dict[str, str]:
+    """Strip PyInstaller onefile bootloader env vars so a relaunched .exe unpacks cleanly."""
+    source = dict(os.environ if base_env is None else base_env)
+    mei_dir = str(getattr(sys, "_MEIPASS", "") or "").rstrip("\\/").lower()
+    cleaned: dict[str, str] = {}
+    for k, v in source.items():
+        ku = k.upper()
+        if ku.startswith("_PYI_") or ku.startswith("_MEIPASS") or ku in _PYI_STRIP_EXACT:
+            continue
+        if ku == "PATH" and v:
+            parts = []
+            for seg in v.split(os.pathsep):
+                norm = seg.strip().rstrip("\\/").lower()
+                if not norm:
+                    continue
+                if mei_dir and norm == mei_dir:
+                    continue
+                if "\\_mei" in norm or "/_mei" in norm:
+                    continue
+                parts.append(seg)
+            cleaned[k] = os.pathsep.join(parts)
+        else:
+            cleaned[k] = v
+    return cleaned
+
+
 def launch_self_update_helper(
     new_exe: Path,
     current_exe: Path,
@@ -212,6 +241,7 @@ def launch_self_update_helper(
         return False
 
     wait_pid = pid if pid is not None else os.getpid()
+    parent_pid = os.getppid() if pid is None and getattr(sys, "frozen", False) else 0
     args_list = relaunch_args or []
 
     def _ps_esc(val: str) -> str:
@@ -224,28 +254,52 @@ def launch_self_update_helper(
 
     script_path = Path(tempfile.gettempdir()) / f"discord_rpc_update_{wait_pid}.ps1"
     backup_exe = current_exe.with_suffix(".exe.bak")
+    exe_stem = current_exe.stem
     ps_code = f"""
 $targetPid = {wait_pid}
-for ($i = 0; $i -lt 60; $i++) {{
-    if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) {{ break }}
-    Start-Sleep -Milliseconds 300
+$parentPid = {parent_pid}
+$exeStem = '{_ps_esc(exe_stem)}'
+$waitPids = @($targetPid)
+if ($parentPid -gt 0 -and $parentPid -ne $targetPid) {{
+    $pp = Get-Process -Id $parentPid -ErrorAction SilentlyContinue
+    if ($pp -and $pp.ProcessName -ieq $exeStem) {{
+        $waitPids += $parentPid
+    }}
+}}
+for ($i = 0; $i -lt 80; $i++) {{
+    $alive = $false
+    foreach ($p in $waitPids) {{
+        if (Get-Process -Id $p -ErrorAction SilentlyContinue) {{ $alive = $true; break }}
+    }}
+    if (-not $alive) {{ break }}
+    Start-Sleep -Milliseconds 250
 }}
 Start-Sleep -Milliseconds 400
 $src = '{_ps_esc(str(new_exe))}'
 $dst = '{_ps_esc(str(current_exe))}'
 $bak = '{_ps_esc(str(backup_exe))}'
-try {{
-    if (Test-Path -LiteralPath $dst) {{
-        Move-Item -LiteralPath $dst -Destination $bak -Force
-    }}
-    Move-Item -LiteralPath $src -Destination $dst -Force
-    Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue
-}} catch {{
-    if ((Test-Path -LiteralPath $bak) -and (-not (Test-Path -LiteralPath $dst))) {{
-        Move-Item -LiteralPath $bak -Destination $dst -Force -ErrorAction SilentlyContinue
+for ($try = 0; $try -lt 15; $try++) {{
+    try {{
+        if (Test-Path -LiteralPath $dst) {{
+            Move-Item -LiteralPath $dst -Destination $bak -Force
+        }}
+        Move-Item -LiteralPath $src -Destination $dst -Force
+        Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue
+        break
+    }} catch {{
+        if ((Test-Path -LiteralPath $bak) -and (-not (Test-Path -LiteralPath $dst))) {{
+            Move-Item -LiteralPath $bak -Destination $dst -Force -ErrorAction SilentlyContinue
+        }}
+        Start-Sleep -Milliseconds 300
     }}
 }}
-Start-Process -FilePath $dst{arg_expr}
+Get-ChildItem Env: | Where-Object {{
+    $_.Name -like '_PYI_*' -or $_.Name -like '_MEIPASS*' -or $_.Name -in @('TCL_LIBRARY','TK_LIBRARY','PYTHONHOME','PYTHONPATH')
+}} | Remove-Item -ErrorAction SilentlyContinue
+if ($env:PATH) {{
+    $env:PATH = (($env:PATH -split ';') | Where-Object {{ $_ -and ($_ -notmatch '(?i)[\\\\/]_MEI') }}) -join ';'
+}}
+Start-Process -FilePath $dst -WorkingDirectory (Split-Path -Parent $dst){arg_expr}
 Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
 """.strip()
 
@@ -266,6 +320,7 @@ Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction Silent
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            env=_clean_env_for_detached_relaunch(),
             creationflags=creationflags,
         )
         return True
