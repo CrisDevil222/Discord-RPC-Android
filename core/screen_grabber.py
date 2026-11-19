@@ -399,12 +399,12 @@ class ScreenGrabber:
                 creationflags=creationflags,
             )
             self._proc_is_hidden = self.hidden
-            kind = f"ngầm {self.max_fps}fps" if self.hidden else ""
+            kind = f"hidden {self.max_fps}fps" if self.hidden else ""
             suffix = f" ({kind})" if kind else ""
-            self.log(f"[Vision] Đã bật scrcpy{suffix} cho thiết bị {serial}")
+            self.log(f"[Vision] Started scrcpy{suffix} for device {serial}")
             return True
         except OSError as exc:
-            self.log(f"[!] Không mở được scrcpy: {exc}")
+            self.log(f"[!] Failed to launch scrcpy: {exc}")
             return False
 
     def capture(self) -> Optional[np.ndarray]:
@@ -428,14 +428,14 @@ class ScreenGrabber:
                         self._styled_hwnds.add(hidden_hwnd)
                     frame = capture_window_bgr(hidden_hwnd)
                     if frame is not None and float(frame[::8, ::8].std()) > 4.0:
-                        self._announce_source("scrcpy (ngầm)")
+                        self._announce_source("scrcpy (hidden)")
                         return frame
 
         if self.mode == "scrcpy":
             # Graceful fallback to ADB if scrcpy window is minimized or unavailable
             frame = self.adb.capture_screen_bgr()
             if frame is not None:
-                self._announce_source("adb (scrcpy đang khởi động/chưa mở)")
+                self._announce_source("adb (scrcpy starting/unavailable)")
             return frame
 
         frame = self.adb.capture_screen_bgr()
@@ -445,7 +445,7 @@ class ScreenGrabber:
 
     def _announce_source(self, source: str) -> None:
         if source != self._last_source:
-            self.log(f"[Vision] Nguồn khung hình: {source}")
+            self.log(f"[Vision] Frame source: {source}")
             self._last_source = source
 
     def stop_managed(self) -> None:
@@ -453,12 +453,12 @@ class ScreenGrabber:
         if self._proc_is_hidden and self._scrcpy_proc is not None:
             if self._scrcpy_proc.poll() is None:
                 self._scrcpy_proc.terminate()
-                self.log("[Vision] Đã tạm dừng scrcpy ngầm để tiết kiệm pin & CPU.")
+                self.log("[Vision] Paused hidden scrcpy to save CPU & battery.")
             self._scrcpy_proc = None
             self._proc_is_hidden = False
             self._styled_hwnds.clear()
             self._cached_hidden_hwnd = None
-            if self._last_source == "scrcpy (ngầm)":
+            if self._last_source == "scrcpy (hidden)":
                 self._last_source = ""
 
     def close(self) -> None:

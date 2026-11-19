@@ -1,4 +1,4 @@
-"""Modern Discord-themed Desktop GUI with System Tray, Auto-Updater, and Low-CPU idle mode."""
+"""Modern Discord-themed English Desktop GUI with System Tray, Auto-Updater, and Low-CPU idle mode."""
 
 from __future__ import annotations
 
@@ -63,9 +63,9 @@ TEXT_MUTED = "#B5BAC1"
 TEXT_SUBTLE = "#949BA4"
 
 _PRESET_KEY_TO_LABEL = {
-    "eco": "Tiết kiệm CPU",
-    "balanced": "Cân bằng",
-    "fast": "Nhanh",
+    "eco": "Eco CPU",
+    "balanced": "Balanced",
+    "fast": "Fast",
 }
 _PRESET_LABEL_TO_KEY = {v: k for k, v in _PRESET_KEY_TO_LABEL.items()}
 
@@ -226,11 +226,11 @@ class DiscordRpcApp(ctk.CTk):
         # Navigation Buttons
         self._nav_buttons: dict[str, ctk.CTkButton] = {}
         nav_items = [
-            ("overview", "Tổng quan"),
-            ("games", "Danh sách Game"),
-            ("settings", "Cài đặt"),
-            ("updates", "Cập nhật & App"),
-            ("logs", "Nhật ký"),
+            ("overview", "Overview"),
+            ("games", "Games"),
+            ("settings", "Settings"),
+            ("updates", "Updates & App"),
+            ("logs", "Logs"),
         ]
         for idx, (key, label) in enumerate(nav_items, start=1):
             btn = ctk.CTkButton(
@@ -257,7 +257,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._sb_adb_label = ctk.CTkLabel(
             status_card,
-            text="● Điện thoại: Chưa kết nối",
+            text="● Phone: Disconnected",
             font=ctk.CTkFont("Segoe UI", 12, "bold"),
             text_color=TEXT_MUTED,
             anchor="w",
@@ -266,7 +266,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._sb_battery_label = ctk.CTkLabel(
             status_card,
-            text="Chờ USB hoặc Wi-Fi ADB",
+            text="Waiting for USB or Wi-Fi ADB",
             font=ctk.CTkFont("Segoe UI", 11),
             text_color=TEXT_SUBTLE,
             anchor="w",
@@ -277,7 +277,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._sb_discord_label = ctk.CTkLabel(
             status_card,
-            text="● Discord: Đang chờ",
+            text="● Discord: Waiting",
             font=ctk.CTkFont("Segoe UI", 12, "bold"),
             text_color=TEXT_MUTED,
             anchor="w",
@@ -286,7 +286,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._toggle_btn = ctk.CTkButton(
             self.sidebar,
-            text="Bắt đầu RPC",
+            text="Start RPC",
             height=42,
             corner_radius=10,
             fg_color=GREEN,
@@ -302,7 +302,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkButton(
             bottom_actions,
-            text="Mở scrcpy",
+            text="Open scrcpy",
             height=32,
             corner_radius=8,
             fg_color=BG_CARD_ALT,
@@ -313,7 +313,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkButton(
             bottom_actions,
-            text="Ẩn khay",
+            text="Hide to Tray",
             height=32,
             corner_radius=8,
             fg_color=BG_CARD_ALT,
@@ -361,14 +361,14 @@ class DiscordRpcApp(ctk.CTk):
         header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
         ctk.CTkLabel(
             header,
-            text="Trạng thái trực tiếp",
+            text="Live Status",
             font=ctk.CTkFont("Segoe UI", 22, "bold"),
             text_color=TEXT_PRIMARY,
         ).pack(side="left")
 
         self._ov_badge = ctk.CTkLabel(
             header,
-            text="  CHƯA CHẠY  ",
+            text="  STOPPED  ",
             corner_radius=8,
             fg_color=BG_CARD_ALT,
             text_color=TEXT_MUTED,
@@ -396,7 +396,7 @@ class DiscordRpcApp(ctk.CTk):
         self._update_banner_lbl.grid(row=0, column=0, sticky="ew", padx=14, pady=9)
         ctk.CTkButton(
             self._update_banner,
-            text="Xem & Cập nhật",
+            text="View & Update",
             width=126,
             height=28,
             corner_radius=8,
@@ -419,7 +419,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkLabel(
             rpc_card,
-            text="XEM TRƯỚC HIỂN THỊ TRÊN DISCORD",
+            text="DISCORD RICH PRESENCE PREVIEW",
             font=ctk.CTkFont("Segoe UI", 11, "bold"),
             text_color=TEXT_SUBTLE,
             anchor="w",
@@ -430,7 +430,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._preview_title = ctk.CTkLabel(
             rpc_card,
-            text="Đang chờ bạn mở game trên điện thoại...",
+            text="Waiting for a game on your Android phone...",
             font=ctk.CTkFont("Segoe UI", 17, "bold"),
             text_color=TEXT_PRIMARY,
             anchor="w",
@@ -439,7 +439,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._preview_state = ctk.CTkLabel(
             rpc_card,
-            text="Hãy mở PUBG Mobile, Liên Quân, Honor of Kings, MLBB hoặc CODM",
+            text="Deep match/map/squad Vision for PUBG Mobile • Simple 'Playing' status for all other games",
             font=ctk.CTkFont("Segoe UI", 13),
             text_color=TEXT_MUTED,
             anchor="w",
@@ -450,7 +450,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._preview_timer = ctk.CTkLabel(
             rpc_card,
-            text="●  00:00 đã trôi qua",
+            text="●  00:00 elapsed",
             font=ctk.CTkFont("Segoe UI", 12, "bold"),
             text_color=GREEN,
             anchor="w",
@@ -459,7 +459,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._preview_device = ctk.CTkLabel(
             rpc_card,
-            text="Thiết bị: chưa có dữ liệu",
+            text="Device: not connected",
             font=ctk.CTkFont("Segoe UI", 11),
             text_color=TEXT_SUBTLE,
             anchor="w",
@@ -472,13 +472,13 @@ class DiscordRpcApp(ctk.CTk):
         metrics.grid_columnconfigure((0, 1, 2), weight=1)
 
         self._m_adb_val, self._m_adb_sub = self._make_metric_card(
-            metrics, 0, "KẾT NỐI ADB", "Chưa kết nối", "Chờ thiết bị..."
+            metrics, 0, "ADB CONNECTION", "Disconnected", "Waiting for device..."
         )
         self._m_vis_val, self._m_vis_sub = self._make_metric_card(
-            metrics, 1, "HIỆU NĂNG & OCR", "Cân bằng", "2 luồng • Ưu tiên thấp"
+            metrics, 1, "PERFORMANCE & OCR", "Balanced", "2 threads • Low priority"
         )
         self._m_app_val, self._m_app_sub = self._make_metric_card(
-            metrics, 2, "APP ĐANG MỞ", "Không có", "Chưa nhận diện"
+            metrics, 2, "ACTIVE APP", "None", "Not detected"
         )
 
         # Quick Toggles + CPU Preset Bar
@@ -490,12 +490,12 @@ class DiscordRpcApp(ctk.CTk):
         self._quick_hidden_var = ctk.BooleanVar(value=self.config_obj.vision.scrcpy.hidden)
         self._quick_reset_var = ctk.BooleanVar(value=self.config_obj.display.reset_timer_on_match)
         self._quick_preset_var = ctk.StringVar(
-            value=_PRESET_KEY_TO_LABEL.get(self.config_obj.performance.preset, "Cân bằng")
+            value=_PRESET_KEY_TO_LABEL.get(self.config_obj.performance.preset, "Balanced")
         )
 
         ctk.CTkSwitch(
             toggles,
-            text="Vision OCR",
+            text="PUBG Vision OCR",
             variable=self._quick_vision_var,
             progress_color=BLURPLE,
             command=self._apply_quick_toggles,
@@ -503,7 +503,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkSwitch(
             toggles,
-            text="scrcpy ngầm",
+            text="Hidden scrcpy",
             variable=self._quick_hidden_var,
             progress_color=BLURPLE,
             command=self._apply_quick_toggles,
@@ -511,7 +511,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkSwitch(
             toggles,
-            text="Reset giờ trận",
+            text="Reset match timer",
             variable=self._quick_reset_var,
             progress_color=BLURPLE,
             command=self._apply_quick_toggles,
@@ -529,7 +529,7 @@ class DiscordRpcApp(ctk.CTk):
             preset_wrap,
             values=list(_PRESET_KEY_TO_LABEL.values()),
             variable=self._quick_preset_var,
-            width=126,
+            width=120,
             height=28,
             fg_color=BG_CARD_ALT,
             button_color=BLURPLE,
@@ -544,7 +544,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkLabel(
             recent_card,
-            text="HOẠT ĐỘNG GẦN ĐÂY",
+            text="RECENT ACTIVITY",
             font=ctk.CTkFont("Segoe UI", 11, "bold"),
             text_color=TEXT_SUBTLE,
             anchor="w",
@@ -611,14 +611,14 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkLabel(
             top,
-            text="Danh sách Game hỗ trợ & trên điện thoại",
+            text="Detected & Supported Games",
             font=ctk.CTkFont("Segoe UI", 20, "bold"),
             text_color=TEXT_PRIMARY,
         ).grid(row=0, column=0, sticky="w")
 
         ctk.CTkButton(
             top,
-            text="Quét lại từ điện thoại",
+            text="Rescan Device",
             height=34,
             corner_radius=8,
             fg_color=BLURPLE,
@@ -629,7 +629,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._game_search_entry = ctk.CTkEntry(
             top,
-            placeholder_text="Tìm tên game hoặc package (vd: pubg, kgvn, codm...)",
+            placeholder_text="Search by game name or package (e.g., pubg, valor, codm...)",
             height=36,
             fg_color=BG_CARD,
             border_color=BORDER,
@@ -659,7 +659,7 @@ class DiscordRpcApp(ctk.CTk):
         header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
         ctk.CTkLabel(
             header,
-            text="Cài đặt (config.json)",
+            text="Settings (config.json)",
             font=ctk.CTkFont("Segoe UI", 20, "bold"),
             text_color=TEXT_PRIMARY,
         ).pack(side="left")
@@ -677,7 +677,7 @@ class DiscordRpcApp(ctk.CTk):
         scroll.grid_columnconfigure(0, weight=1)
 
         # Card 1: Performance & CPU Saver
-        c_perf = self._make_section_card(scroll, 0, "Hiệu năng & Chống lag PC (CPU)")
+        c_perf = self._make_section_card(scroll, 0, "Performance & CPU Optimization")
         self._s_perf_preset = ctk.StringVar()
         self._s_ocr_threads = ctk.StringVar()
         self._s_low_priority = ctk.BooleanVar()
@@ -687,7 +687,7 @@ class DiscordRpcApp(ctk.CTk):
         self._add_option_row(
             c_perf,
             1,
-            "Chế độ tối ưu CPU",
+            "CPU Preset",
             ctk.CTkOptionMenu(
                 c_perf,
                 values=list(_PRESET_KEY_TO_LABEL.values()),
@@ -700,7 +700,7 @@ class DiscordRpcApp(ctk.CTk):
         self._add_option_row(
             c_perf,
             2,
-            "Số luồng CPU cho OCR (ít = đỡ lag)",
+            "OCR CPU Threads (lower = less lag)",
             ctk.CTkOptionMenu(
                 c_perf,
                 values=["1", "2", "3", "4"],
@@ -709,24 +709,24 @@ class DiscordRpcApp(ctk.CTk):
                 button_color=BLURPLE,
             ),
         )
-        self._add_switch_row(c_perf, 3, "Chạy nền ưu tiên thấp (nhường CPU cho game/PC)", self._s_low_priority)
-        self._add_entry_row(c_perf, 4, "Chu kỳ OCR khi đã ổn định trong trận (giây)", self._s_in_match_interval)
-        self._add_entry_row(c_perf, 5, "Chu kỳ kiểm tra khi chờ / tắt màn hình (giây)", self._s_idle_interval)
+        self._add_switch_row(c_perf, 3, "Run at Below-Normal priority (keeps PC smooth)", self._s_low_priority)
+        self._add_entry_row(c_perf, 4, "Settled in-match OCR interval (seconds)", self._s_in_match_interval)
+        self._add_entry_row(c_perf, 5, "Idle / screen-off ADB interval (seconds)", self._s_idle_interval)
 
         # Card 2: App & Windows Behavior
-        c_app = self._make_section_card(scroll, 1, "Ứng dụng & Hệ thống Windows")
+        c_app = self._make_section_card(scroll, 1, "Application & Windows Startup")
         self._s_start_windows = ctk.BooleanVar()
         self._s_start_minimized = ctk.BooleanVar()
         self._s_check_updates = ctk.BooleanVar()
         self._s_auto_start = ctk.BooleanVar()
 
-        self._add_switch_row(c_app, 1, "Khởi động cùng Windows", self._s_start_windows)
-        self._add_switch_row(c_app, 2, "Thu gọn xuống khay hệ thống khi mở", self._s_start_minimized)
-        self._add_switch_row(c_app, 3, "Tự động kiểm tra cập nhật khi mở app", self._s_check_updates)
-        self._add_switch_row(c_app, 4, "Tự chạy RPC khi mở ứng dụng", self._s_auto_start)
+        self._add_switch_row(c_app, 1, "Launch automatically with Windows", self._s_start_windows)
+        self._add_switch_row(c_app, 2, "Start minimized to System Tray", self._s_start_minimized)
+        self._add_switch_row(c_app, 3, "Auto-check for updates on launch", self._s_check_updates)
+        self._add_switch_row(c_app, 4, "Auto-start RPC when app opens", self._s_auto_start)
 
         # Card 3: ADB & Wi-Fi
-        c1 = self._make_section_card(scroll, 2, "Kết nối Android (ADB / Wi-Fi)")
+        c1 = self._make_section_card(scroll, 2, "Android Connection (ADB / Wi-Fi)")
         self._s_conn_mode = ctk.StringVar()
         self._s_phone_ip = ctk.StringVar()
         self._s_phone_port = ctk.StringVar()
@@ -738,7 +738,7 @@ class DiscordRpcApp(ctk.CTk):
         self._add_option_row(
             c1,
             1,
-            "Chế độ kết nối",
+            "Connection Mode",
             ctk.CTkOptionMenu(
                 c1,
                 values=["auto", "wifi", "usb"],
@@ -747,15 +747,15 @@ class DiscordRpcApp(ctk.CTk):
                 button_color=BLURPLE,
             ),
         )
-        self._add_entry_row(c1, 2, "IP điện thoại (dự phòng)", self._s_phone_ip)
-        self._add_entry_row(c1, 3, "Port Wi-Fi ADB", self._s_phone_port)
-        self._add_browse_row(c1, 4, "Đường dẫn adb.exe", self._s_adb_path, [("ADB executable", "adb.exe"), ("All", "*.*")])
-        self._add_entry_row(c1, 5, "Chu kỳ kiểm tra ADB khi đang chơi (giây)", self._s_check_interval)
-        self._add_entry_row(c1, 6, "Thời gian chờ thoát game (giây)", self._s_grace_sec)
-        self._add_switch_row(c1, 7, "Tự nhận diện game mới (Play Store)", self._s_auto_detect)
+        self._add_entry_row(c1, 2, "Fallback Phone IP", self._s_phone_ip)
+        self._add_entry_row(c1, 3, "Wi-Fi ADB Port", self._s_phone_port)
+        self._add_browse_row(c1, 4, "adb.exe Path", self._s_adb_path, [("ADB executable", "adb.exe"), ("All", "*.*")])
+        self._add_entry_row(c1, 5, "Active ADB polling interval (seconds)", self._s_check_interval)
+        self._add_entry_row(c1, 6, "App-switch grace period (seconds)", self._s_grace_sec)
+        self._add_switch_row(c1, 7, "Auto-detect new games via Play Store", self._s_auto_detect)
 
         # Card 4: Vision & scrcpy
-        c2 = self._make_section_card(scroll, 3, "Vision OCR & scrcpy")
+        c2 = self._make_section_card(scroll, 3, "PUBG Mobile Vision OCR & scrcpy")
         self._s_vis_enabled = ctk.BooleanVar()
         self._s_vis_interval = ctk.StringVar()
         self._s_scrcpy_mode = ctk.StringVar()
@@ -765,12 +765,12 @@ class DiscordRpcApp(ctk.CTk):
         self._s_scrcpy_size = ctk.StringVar()
         self._s_scrcpy_path = ctk.StringVar()
 
-        self._add_switch_row(c2, 1, "Bật nhận diện sâu (Vision OCR)", self._s_vis_enabled)
-        self._add_entry_row(c2, 2, "Chu kỳ quét OCR ở sảnh / chuyển cảnh (giây)", self._s_vis_interval)
+        self._add_switch_row(c2, 1, "Enable PUBG Mobile deep Vision OCR", self._s_vis_enabled)
+        self._add_entry_row(c2, 2, "Lobby / transition OCR interval (seconds)", self._s_vis_interval)
         self._add_option_row(
             c2,
             3,
-            "Nguồn chụp khung hình",
+            "Frame Capture Source",
             ctk.CTkOptionMenu(
                 c2,
                 values=["auto", "scrcpy", "adb"],
@@ -779,12 +779,12 @@ class DiscordRpcApp(ctk.CTk):
                 button_color=BLURPLE,
             ),
         )
-        self._add_switch_row(c2, 4, "Tự bật scrcpy khi vào game", self._s_scrcpy_auto)
-        self._add_switch_row(c2, 5, "Chạy scrcpy ngầm (không hiện cửa sổ)", self._s_scrcpy_hidden)
+        self._add_switch_row(c2, 4, "Auto-launch scrcpy when PUBG Mobile opens", self._s_scrcpy_auto)
+        self._add_switch_row(c2, 5, "Run scrcpy hidden off-screen (no window)", self._s_scrcpy_hidden)
         self._add_option_row(
             c2,
             6,
-            "FPS scrcpy ngầm (1 FPS tiết kiệm CPU nhất)",
+            "Hidden scrcpy FPS (1 FPS uses lowest CPU)",
             ctk.CTkOptionMenu(
                 c2,
                 values=["1", "2", "5"],
@@ -796,7 +796,7 @@ class DiscordRpcApp(ctk.CTk):
         self._add_option_row(
             c2,
             7,
-            "Độ phân giải scrcpy ngầm",
+            "Hidden scrcpy Resolution",
             ctk.CTkOptionMenu(
                 c2,
                 values=["800", "960", "1024"],
@@ -806,11 +806,11 @@ class DiscordRpcApp(ctk.CTk):
             ),
         )
         self._add_browse_row(
-            c2, 8, "Đường dẫn scrcpy.exe", self._s_scrcpy_path, [("scrcpy executable", "scrcpy.exe"), ("All", "*.*")]
+            c2, 8, "scrcpy.exe Path", self._s_scrcpy_path, [("scrcpy executable", "scrcpy.exe"), ("All", "*.*")]
         )
 
         # Card 5: Discord Display
-        c3 = self._make_section_card(scroll, 4, "Hiển thị trên Discord")
+        c3 = self._make_section_card(scroll, 4, "Discord Rich Presence Display")
         self._s_client_id = ctk.StringVar()
         self._s_display_type = ctk.StringVar()
         self._s_show_dev = ctk.BooleanVar()
@@ -821,7 +821,7 @@ class DiscordRpcApp(ctk.CTk):
         self._add_option_row(
             c3,
             2,
-            "Kiểu dòng trạng thái Discord",
+            "Discord Status Display Line",
             ctk.CTkOptionMenu(
                 c3,
                 values=["details", "name", "state"],
@@ -830,15 +830,15 @@ class DiscordRpcApp(ctk.CTk):
                 button_color=BLURPLE,
             ),
         )
-        self._add_switch_row(c3, 3, "Hiện tên thiết bị", self._s_show_dev)
-        self._add_switch_row(c3, 4, "Hiện % pin", self._s_show_bat)
-        self._add_switch_row(c3, 5, "Reset đồng hồ khi vào trận mới", self._s_reset_match)
+        self._add_switch_row(c3, 3, "Show device model", self._s_show_dev)
+        self._add_switch_row(c3, 4, "Show battery percentage", self._s_show_bat)
+        self._add_switch_row(c3, 5, "Reset elapsed timer when a new match starts", self._s_reset_match)
 
         footer = ctk.CTkFrame(page, fg_color="transparent")
         footer.grid(row=2, column=0, sticky="ew", pady=(12, 0))
         ctk.CTkButton(
             footer,
-            text="Khôi phục mặc định",
+            text="Reset Defaults",
             height=40,
             corner_radius=10,
             fg_color=BG_CARD_ALT,
@@ -848,7 +848,7 @@ class DiscordRpcApp(ctk.CTk):
         ).pack(side="left")
         ctk.CTkButton(
             footer,
-            text="Lưu cài đặt & Áp dụng ngay",
+            text="Save & Apply",
             height=40,
             corner_radius=10,
             fg_color=BLURPLE,
@@ -868,7 +868,7 @@ class DiscordRpcApp(ctk.CTk):
         header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
         ctk.CTkLabel(
             header,
-            text="Cập nhật & Cài đặt ứng dụng",
+            text="Updates & Windows App",
             font=ctk.CTkFont("Segoe UI", 20, "bold"),
             text_color=TEXT_PRIMARY,
         ).pack(side="left")
@@ -888,12 +888,12 @@ class DiscordRpcApp(ctk.CTk):
         scroll.grid_columnconfigure(0, weight=1)
 
         # Card 1: Auto Update
-        u_card = self._make_section_card(scroll, 0, "Cập nhật tự động (GitHub Releases)")
+        u_card = self._make_section_card(scroll, 0, "Auto-Update (GitHub Releases)")
         u_card.grid_columnconfigure(0, weight=1)
 
         self._upd_status_lbl = ctk.CTkLabel(
             u_card,
-            text=f"Phiên bản hiện tại: v{APP_VERSION} • Nguồn: {GITHUB_REPO}",
+            text=f"Current version: v{APP_VERSION} • Repository: {GITHUB_REPO}",
             font=ctk.CTkFont("Segoe UI", 13),
             text_color=TEXT_MUTED,
             anchor="w",
@@ -911,7 +911,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._btn_check_upd = ctk.CTkButton(
             upd_btns,
-            text="Kiểm tra cập nhật",
+            text="Check for Updates",
             height=36,
             corner_radius=8,
             fg_color=BLURPLE,
@@ -923,7 +923,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._btn_apply_upd = ctk.CTkButton(
             upd_btns,
-            text="Tải & Cập nhật ngay",
+            text="Download & Install Update",
             height=36,
             corner_radius=8,
             fg_color=GREEN,
@@ -936,7 +936,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkButton(
             upd_btns,
-            text="Mở trang Release",
+            text="Open Releases Page",
             height=36,
             corner_radius=8,
             fg_color=BG_CARD_ALT,
@@ -959,7 +959,7 @@ class DiscordRpcApp(ctk.CTk):
             border_width=0,
         )
         self._upd_notes_box.grid(row=4, column=0, columnspan=3, sticky="ew", padx=16, pady=(0, 10))
-        self._upd_notes_box.insert("1.0", "Bấm 'Kiểm tra cập nhật' để xem phiên bản mới nhất trên GitHub Releases.")
+        self._upd_notes_box.insert("1.0", "Click 'Check for Updates' to view the latest release notes from GitHub.")
         self._upd_notes_box.configure(state="disabled")
 
         tok_row = ctk.CTkFrame(u_card, fg_color="transparent")
@@ -967,7 +967,7 @@ class DiscordRpcApp(ctk.CTk):
         tok_row.grid_columnconfigure(1, weight=1)
         ctk.CTkLabel(
             tok_row,
-            text="GitHub Token (tùy chọn, cho repo Private nếu không cài gh CLI):",
+            text="GitHub Token (optional, for private repo if gh CLI is not signed in):",
             font=ctk.CTkFont("Segoe UI", 11),
             text_color=TEXT_SUBTLE,
             anchor="w",
@@ -982,7 +982,7 @@ class DiscordRpcApp(ctk.CTk):
         ).grid(row=1, column=0, columnspan=2, sticky="ew", padx=(0, 8))
         ctk.CTkButton(
             tok_row,
-            text="Lưu Token",
+            text="Save Token",
             width=96,
             fg_color=BG_CARD_ALT,
             hover_color=BORDER,
@@ -990,7 +990,7 @@ class DiscordRpcApp(ctk.CTk):
         ).grid(row=1, column=2)
 
         # Card 2: Windows Installation & Shortcuts
-        w_card = self._make_section_card(scroll, 1, "Cài đặt vào Windows (Start Menu, Desktop & Installed Apps)")
+        w_card = self._make_section_card(scroll, 1, "Install to Windows (Start Menu, Desktop & Installed Apps)")
         w_card.grid_columnconfigure(0, weight=1)
 
         self._install_status_lbl = ctk.CTkLabel(
@@ -1009,7 +1009,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkButton(
             w_btns,
-            text="Cài vào Windows (Start Menu & Desktop)",
+            text="Install to Windows",
             height=36,
             corner_radius=8,
             fg_color=BLURPLE,
@@ -1020,7 +1020,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkButton(
             w_btns,
-            text="Tạo lối tắt Desktop",
+            text="Create Desktop Shortcut",
             height=36,
             corner_radius=8,
             fg_color=BG_CARD_ALT,
@@ -1031,7 +1031,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkButton(
             w_btns,
-            text="Mở thư mục cấu hình",
+            text="Open Config Folder",
             height=36,
             corner_radius=8,
             fg_color=BG_CARD_ALT,
@@ -1042,7 +1042,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkButton(
             w_btns,
-            text="Gỡ cài đặt",
+            text="Uninstall",
             height=36,
             corner_radius=8,
             fg_color="#472326",
@@ -1105,8 +1105,8 @@ class DiscordRpcApp(ctk.CTk):
         )
         ctk.CTkButton(
             card,
-            text="Chọn...",
-            width=76,
+            text="Browse...",
+            width=80,
             fg_color=BG_CARD_ALT,
             hover_color=BORDER,
             command=lambda: self._browse_file(var, filetypes),
@@ -1127,15 +1127,15 @@ class DiscordRpcApp(ctk.CTk):
         top.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         ctk.CTkLabel(
             top,
-            text="Nhật ký hoạt động",
+            text="Activity Logs",
             font=ctk.CTkFont("Segoe UI", 20, "bold"),
             text_color=TEXT_PRIMARY,
         ).pack(side="left")
 
         ctk.CTkButton(
             top,
-            text="Xóa nhật ký",
-            width=100,
+            text="Clear Logs",
+            width=96,
             height=32,
             fg_color=BG_CARD_ALT,
             hover_color=BORDER,
@@ -1144,8 +1144,8 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkButton(
             top,
-            text="Copy nhật ký",
-            width=110,
+            text="Copy Logs",
+            width=96,
             height=32,
             fg_color=BG_CARD_ALT,
             hover_color=BORDER,
@@ -1168,7 +1168,7 @@ class DiscordRpcApp(ctk.CTk):
     # -------------------------------------------------------- Config & Actions
     def _load_settings_into_form(self) -> None:
         c = self.config_obj
-        preset_label = _PRESET_KEY_TO_LABEL.get(c.performance.preset, "Cân bằng")
+        preset_label = _PRESET_KEY_TO_LABEL.get(c.performance.preset, "Balanced")
         self._s_perf_preset.set(preset_label)
         self._s_ocr_threads.set(str(c.performance.ocr_threads))
         self._s_low_priority.set(c.performance.low_priority_process)
@@ -1229,7 +1229,9 @@ class DiscordRpcApp(ctk.CTk):
         set_process_low_priority(self.config_obj.performance.low_priority_process)
         save_config(self.config_obj, self.config_path)
         self._load_settings_into_form()
-        self._emit_log(f"[Hiệu năng] Đã chuyển sang chế độ: {chosen_label} ({self.config_obj.performance.ocr_threads} luồng OCR)")
+        self._emit_log(
+            f"[Performance] Switched preset to {chosen_label} ({self.config_obj.performance.ocr_threads} OCR threads)"
+        )
         self._restart_if_running()
 
     def _apply_quick_toggles(self) -> None:
@@ -1246,7 +1248,7 @@ class DiscordRpcApp(ctk.CTk):
         fresh.updates.github_token = self.config_obj.updates.github_token
         self.config_obj = fresh
         self._load_settings_into_form()
-        self._settings_toast.configure(text="Đã nạp mặc định (bấm Lưu để áp dụng)", text_color=YELLOW)
+        self._settings_toast.configure(text="Defaults loaded (click Save & Apply to persist)", text_color=YELLOW)
         self.after(3500, lambda: self._settings_toast.configure(text=""))
 
     def _save_settings_clicked(self) -> None:
@@ -1296,16 +1298,16 @@ class DiscordRpcApp(ctk.CTk):
 
             saved_to = save_config(c, self.config_path)
             self._load_settings_into_form()
-            self._settings_toast.configure(text=f"✓ Đã lưu {saved_to.name}", text_color=GREEN)
+            self._settings_toast.configure(text=f"✓ Saved {saved_to.name}", text_color=GREEN)
             self.after(3000, lambda: self._settings_toast.configure(text=""))
             self._restart_if_running()
         except ValueError as exc:
-            self._settings_toast.configure(text=f"Giá trị số chưa hợp lệ: {exc}", text_color=RED)
+            self._settings_toast.configure(text=f"Invalid numeric value: {exc}", text_color=RED)
 
     def _save_github_token(self) -> None:
         self.config_obj.updates.github_token = self._s_github_token.get().strip()
         save_config(self.config_obj, self.config_path)
-        self._upd_status_lbl.configure(text="✓ Đã lưu GitHub Token vào config.json.", text_color=GREEN)
+        self._upd_status_lbl.configure(text="✓ Saved GitHub Token to config.json.", text_color=GREEN)
 
     def _restart_if_running(self) -> None:
         if self._running:
@@ -1317,10 +1319,16 @@ class DiscordRpcApp(ctk.CTk):
         installed = is_installed_in_windows()
         install_dir = get_install_dir()
         if installed:
-            txt = f"Trạng thái: Đã cài đặt trong Windows tại {install_dir}\n(Có trong Start Menu, Installed Apps và có thể bật Khởi động cùng Windows)"
+            txt = (
+                f"Status: Installed in Windows at {install_dir}\n"
+                "(Available in Start Menu, Installed Apps, and supports Launch with Windows)"
+            )
             color = GREEN
         else:
-            txt = f"Trạng thái: Đang chạy bản Portable tại {BASE_DIR}\nBấm 'Cài vào Windows' để thêm vào Start Menu, Desktop và mục Apps của Windows."
+            txt = (
+                f"Status: Running portable from {BASE_DIR}\n"
+                "Click 'Install to Windows' to add Start Menu, Desktop shortcut, and Windows Installed Apps entry."
+            )
             color = TEXT_MUTED
         self._install_status_lbl.configure(text=txt, text_color=color)
 
@@ -1342,7 +1350,7 @@ class DiscordRpcApp(ctk.CTk):
             target = dist_exe if dist_exe.is_file() else Path(sys.executable).resolve()
         ico = ensure_ico_file()
         ok = create_windows_shortcut(target, get_desktop_shortcut_path(), icon_path=ico, working_dir=target.parent)
-        msg = "✓ Đã tạo lối tắt Discord RPC Android trên Desktop." if ok else "Không tạo được lối tắt Desktop."
+        msg = "✓ Created Discord RPC Android shortcut on Desktop." if ok else "Failed to create Desktop shortcut."
         self._emit_log(f"[Windows] {msg}")
         self._install_status_lbl.configure(text=msg, text_color=GREEN if ok else RED)
 
@@ -1359,7 +1367,7 @@ class DiscordRpcApp(ctk.CTk):
         if self._updating_now:
             return
         if not silent_if_latest:
-            self._upd_status_lbl.configure(text="Đang kiểm tra phiên bản mới trên GitHub...", text_color=TEXT_MUTED)
+            self._upd_status_lbl.configure(text="Checking GitHub Releases for updates...", text_color=TEXT_MUTED)
             self._btn_check_upd.configure(state="disabled")
 
         token = self.config_obj.updates.github_token
@@ -1381,29 +1389,29 @@ class DiscordRpcApp(ctk.CTk):
 
         if info.is_update_available:
             size_str = f" ({_format_mb(info.asset_size)})" if info.asset_size else ""
-            msg = f"Có bản cập nhật mới: v{info.latest_version}{size_str} (hiện tại: v{info.current_version})"
+            msg = f"Update available: v{info.latest_version}{size_str} (current: v{info.current_version})"
             self._upd_status_lbl.configure(text=msg, text_color=GREEN)
             self._btn_apply_upd.configure(state="normal" if info.asset_name else "disabled")
             self._set_textbox_text(
                 self._upd_notes_box,
-                info.notes or f"Phiên bản v{info.latest_version} đã sẵn sàng trên GitHub Releases.",
+                info.notes or f"Version v{info.latest_version} is ready on GitHub Releases.",
             )
             self._update_banner_lbl.configure(text=f"★ {msg}")
             self._update_banner.grid(row=1, column=0, sticky="ew", pady=(0, 12))
-            self._nav_buttons["updates"].configure(text="  Cập nhật & App  ●")
+            self._nav_buttons["updates"].configure(text="  Updates & App  ●")
             self._emit_log(f"[Update] {msg}")
         else:
             self._btn_apply_upd.configure(state="disabled")
             self._update_banner.grid_forget()
-            self._nav_buttons["updates"].configure(text="  Cập nhật & App")
+            self._nav_buttons["updates"].configure(text="  Updates & App")
             if not silent_if_latest:
                 self._upd_status_lbl.configure(
-                    text=f"✓ Bạn đang dùng phiên bản mới nhất (v{info.current_version} • nguồn: {info.auth_source}).",
+                    text=f"✓ You are up to date (v{info.current_version} • auth: {info.auth_source}).",
                     text_color=GREEN,
                 )
                 self._set_textbox_text(
                     self._upd_notes_box,
-                    info.notes or f"Phiên bản mới nhất trên GitHub là {info.tag_name}.",
+                    info.notes or f"Latest GitHub release is {info.tag_name}.",
                 )
 
     def _download_and_apply_update(self) -> None:
@@ -1413,7 +1421,7 @@ class DiscordRpcApp(ctk.CTk):
         if not getattr(sys, "frozen", False):
             webbrowser.open(info.release_url)
             self._upd_status_lbl.configure(
-                text="Đang chạy từ mã nguồn Python — đã mở trang GitHub Releases trên trình duyệt.",
+                text="Running from Python source — opened GitHub Releases in your browser.",
                 text_color=YELLOW,
             )
             return
@@ -1422,7 +1430,7 @@ class DiscordRpcApp(ctk.CTk):
         self._btn_check_upd.configure(state="disabled")
         self._btn_apply_upd.configure(state="disabled")
         self._upd_progress.set(0)
-        self._upd_status_lbl.configure(text=f"Đang tải bản v{info.latest_version}...", text_color=BLURPLE)
+        self._upd_status_lbl.configure(text=f"Downloading v{info.latest_version}...", text_color=BLURPLE)
 
         current_exe = Path(sys.executable).resolve()
         new_exe = current_exe.with_name(f"{current_exe.stem}.new.exe")
@@ -1458,8 +1466,8 @@ class DiscordRpcApp(ctk.CTk):
             return
         self._stop_event.clear()
         self._running = True
-        self._toggle_btn.configure(text="Dừng RPC", fg_color=RED, hover_color=RED_HOVER)
-        self._ov_badge.configure(text="  ĐANG CHẠY  ", fg_color="#1B3A29", text_color=GREEN)
+        self._toggle_btn.configure(text="Stop RPC", fg_color=RED, hover_color=RED_HOVER)
+        self._ov_badge.configure(text="  RUNNING  ", fg_color="#1B3A29", text_color=GREEN)
         self._worker_thread = threading.Thread(target=self._run_worker, daemon=True)
         self._worker_thread.start()
 
@@ -1468,9 +1476,9 @@ class DiscordRpcApp(ctk.CTk):
             return
         self._running = False
         self._stop_event.set()
-        self._toggle_btn.configure(text="Bắt đầu RPC", fg_color=GREEN, hover_color=GREEN_HOVER)
-        self._ov_badge.configure(text="  ĐÃ DỪNG  ", fg_color=BG_CARD_ALT, text_color=TEXT_MUTED)
-        self._emit_log("[*] Đã dừng Discord RPC.")
+        self._toggle_btn.configure(text="Start RPC", fg_color=GREEN, hover_color=GREEN_HOVER)
+        self._ov_badge.configure(text="  STOPPED  ", fg_color=BG_CARD_ALT, text_color=TEXT_MUTED)
+        self._emit_log("[*] Stopped Discord RPC.")
 
     def _emit_log(self, msg: str) -> None:
         self._events.put(("log", msg))
@@ -1538,19 +1546,19 @@ class DiscordRpcApp(ctk.CTk):
             )
 
             self._emit_log(
-                f"[*] Khởi động RPC (mode={config.connection_mode}, CPU={config.performance.preset}, "
-                f"{config.performance.ocr_threads} luồng OCR, scrcpy {config.vision.scrcpy.max_fps}fps)"
+                f"[*] Started RPC (mode={config.connection_mode}, CPU={config.performance.preset}, "
+                f"{config.performance.ocr_threads} OCR threads, scrcpy {config.vision.scrcpy.max_fps}fps)"
             )
             if presence.connect():
-                self._emit_log("[+] Đã kết nối Discord Desktop IPC!")
+                self._emit_log("[+] Connected to Discord Desktop IPC!")
             else:
-                self._emit_log("[!] Chưa kết nối được Discord Desktop (sẽ tự thử lại).")
+                self._emit_log("[!] Waiting for Discord Desktop (will auto-reconnect).")
 
             while not self._stop_event.is_set():
                 controller.tick()
                 self._stop_event.wait(controller.recommended_sleep_sec)
         except Exception as exc:
-            self._emit_log(f"[!] Lỗi worker: {exc}")
+            self._emit_log(f"[!] Worker error: {exc}")
         finally:
             if grabber is not None:
                 grabber.close()
@@ -1567,7 +1575,7 @@ class DiscordRpcApp(ctk.CTk):
             try:
                 scrcpy_exe = find_scrcpy_executable(self.config_obj.vision.scrcpy.path)
                 if not scrcpy_exe:
-                    self._emit_log("[!] Không tìm thấy scrcpy.exe. Hãy kiểm tra đường dẫn trong Cài đặt.")
+                    self._emit_log("[!] scrcpy.exe not found. Please configure its path in Settings.")
                     return
                 adb = AdbClient(
                     adb_path=self.config_obj.adb_path,
@@ -1577,7 +1585,7 @@ class DiscordRpcApp(ctk.CTk):
                 )
                 serial = adb.ensure_connected()
                 if not serial:
-                    self._emit_log("[!] Không tìm thấy thiết bị ADB để mở scrcpy.")
+                    self._emit_log("[!] No ADB device connected to launch scrcpy.")
                     return
                 if self._manual_scrcpy_proc is None or self._manual_scrcpy_proc.poll() is not None:
                     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
@@ -1588,9 +1596,9 @@ class DiscordRpcApp(ctk.CTk):
                         stderr=subprocess.DEVNULL,
                         creationflags=creationflags,
                     )
-                    self._emit_log(f"[+] Đã mở cửa sổ scrcpy cho {serial}")
+                    self._emit_log(f"[+] Opened scrcpy window for {serial}")
             except Exception as exc:
-                self._emit_log(f"[!] Không mở được scrcpy: {exc}")
+                self._emit_log(f"[!] Failed to open scrcpy: {exc}")
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -1625,17 +1633,18 @@ class DiscordRpcApp(ctk.CTk):
                 all_pkgs = sorted(detected | set(registry.all_packages().keys()))
                 for pkg in all_pkgs:
                     meta = resolver.resolve(pkg, detected)
+                    effective_det = "pubg_mobile" if meta.detector.lower() == "pubg_mobile" else "generic"
                     rows.append(
                         {
                             "package": pkg,
                             "name": meta.name,
-                            "detector": meta.detector,
-                            "source": "Trên máy" if pkg in detected else "games.json",
+                            "detector": effective_det,
+                            "source": "On Device" if pkg in detected else "games.json",
                             "icon_url": meta.icon_url,
                         }
                     )
             except Exception as exc:
-                self._emit_log(f"[!] Không quét được danh sách game: {exc}")
+                self._emit_log(f"[!] Failed to scan games list: {exc}")
             self._events.put(("games_list", rows))
 
         threading.Thread(target=_worker, daemon=True).start()
@@ -1653,15 +1662,13 @@ class DiscordRpcApp(ctk.CTk):
         if not filtered:
             ctk.CTkLabel(
                 self._games_scroll,
-                text="Chưa có dữ liệu game (hãy cắm/bật Wi-Fi điện thoại và bấm Quét lại).",
+                text="No games found yet (connect your Android phone and click Rescan Device).",
                 text_color=TEXT_SUBTLE,
             ).grid(row=0, column=0, pady=24, padx=16)
             return
 
         detector_colors = {
             "pubg_mobile": "#E09F3E",
-            "moba": BLURPLE,
-            "codm": "#2EC4B6",
             "generic": BG_CARD_ALT,
         }
         fallback_small_icon = self._icon_cache.get("__fallback_small__")
@@ -1698,10 +1705,11 @@ class DiscordRpcApp(ctk.CTk):
                 anchor="w",
             ).grid(row=1, column=1, sticky="ew", pady=(0, 10))
 
+            badge_text = " PUBG VISION " if row["detector"] == "pubg_mobile" else " PLAYING ONLY "
             badge_color = detector_colors.get(row["detector"], BG_CARD_ALT)
             ctk.CTkLabel(
                 card,
-                text=f" {row['detector'].upper()} ",
+                text=badge_text,
                 corner_radius=6,
                 fg_color=badge_color,
                 text_color="#FFFFFF",
@@ -1709,7 +1717,7 @@ class DiscordRpcApp(ctk.CTk):
                 height=22,
             ).grid(row=0, column=2, padx=(8, 12), pady=(10, 2), sticky="e")
 
-            src_color = GREEN if row["source"] == "Trên máy" else TEXT_SUBTLE
+            src_color = GREEN if row["source"] == "On Device" else TEXT_SUBTLE
             ctk.CTkLabel(
                 card,
                 text=row["source"],
@@ -1744,8 +1752,8 @@ class DiscordRpcApp(ctk.CTk):
                 elif kind == "worker_stopped":
                     self._running = False
                     if not self._in_tray:
-                        self._toggle_btn.configure(text="Bắt đầu RPC", fg_color=GREEN, hover_color=GREEN_HOVER)
-                        self._ov_badge.configure(text="  ĐÃ DỪNG  ", fg_color=BG_CARD_ALT, text_color=TEXT_MUTED)
+                        self._toggle_btn.configure(text="Start RPC", fg_color=GREEN, hover_color=GREEN_HOVER)
+                        self._ov_badge.configure(text="  STOPPED  ", fg_color=BG_CARD_ALT, text_color=TEXT_MUTED)
                 elif kind == "update_checked":
                     info, silent = payload
                     self._handle_update_checked(info, silent)
@@ -1754,28 +1762,27 @@ class DiscordRpcApp(ctk.CTk):
                     ratio = (done / total) if total > 0 else 0.0
                     self._upd_progress.set(min(1.0, max(0.0, ratio)))
                     self._upd_status_lbl.configure(
-                        text=f"Đang tải bản cập nhật... {_format_mb(done)} / {_format_mb(total)} ({int(ratio * 100)}%)",
+                        text=f"Downloading update... {_format_mb(done)} / {_format_mb(total)} ({int(ratio * 100)}%)",
                         text_color=BLURPLE,
                     )
                 elif kind == "update_ready":
                     new_exe, current_exe = payload
                     self._upd_progress.set(1.0)
-                    self._upd_status_lbl.configure(text="✓ Tải xong! Đang cài bản mới và khởi động lại...", text_color=GREEN)
+                    self._upd_status_lbl.configure(text="✓ Download complete! Installing and restarting...", text_color=GREEN)
                     if launch_self_update_helper(new_exe, current_exe):
                         self.after(300, self.quit_app)
                     else:
                         self._updating_now = False
                         self._btn_check_upd.configure(state="normal")
-                        self._upd_status_lbl.configure(text="Không khởi chạy được trình tự cập nhật.", text_color=RED)
+                        self._upd_status_lbl.configure(text="Failed to launch self-update helper.", text_color=RED)
                 elif kind == "update_error":
                     self._updating_now = False
                     self._btn_check_upd.configure(state="normal")
                     self._btn_apply_upd.configure(state="normal")
-                    self._upd_status_lbl.configure(text=f"Lỗi tải cập nhật: {payload}", text_color=RED)
+                    self._upd_status_lbl.configure(text=f"Update download error: {payload}", text_color=RED)
         except queue.Empty:
             pass
         if not self._quitting:
-            # Slower UI queue polling when minimized to tray -> virtually 0% GUI CPU
             delay_ms = 600 if self._in_tray else 250
             self.after(delay_ms, self._drain_events)
 
@@ -1803,42 +1810,42 @@ class DiscordRpcApp(ctk.CTk):
 
         if adb_ok:
             self._set_label(self._sb_adb_label, f"● {model} ({kind or 'ADB'})", GREEN)
-            bat_str = f"Pin {battery}% • {serial}" if battery is not None else serial
+            bat_str = f"Battery {battery}% • {serial}" if battery is not None else serial
             self._set_label(self._sb_battery_label, bat_str)
-            self._set_label(self._m_adb_val, f"{kind or 'ADB'} • Đã nối", GREEN)
+            self._set_label(self._m_adb_val, f"{kind or 'ADB'} • Connected", GREEN)
             self._set_label(self._m_adb_sub, f"{model} ({serial})" if serial else model)
         else:
-            self._set_label(self._sb_adb_label, "● Điện thoại: Chưa kết nối", RED)
-            self._set_label(self._sb_battery_label, st.get("error") or "Bật USB / Wireless Debugging")
-            self._set_label(self._m_adb_val, "Chưa kết nối", RED)
-            self._set_label(self._m_adb_sub, "Đang chờ thiết bị...")
+            self._set_label(self._sb_adb_label, "● Phone: Disconnected", RED)
+            self._set_label(self._sb_battery_label, st.get("error") or "Enable USB / Wireless Debugging")
+            self._set_label(self._m_adb_val, "Disconnected", RED)
+            self._set_label(self._m_adb_sub, "Waiting for device...")
 
         if st.get("discord_connected"):
-            self._set_label(self._sb_discord_label, "● Discord: Đã kết nối", GREEN)
+            self._set_label(self._sb_discord_label, "● Discord: Connected", GREEN)
         else:
-            self._set_label(self._sb_discord_label, "● Discord: Chờ mở app", YELLOW)
+            self._set_label(self._sb_discord_label, "● Discord: Waiting", YELLOW)
 
-        preset_lbl = _PRESET_KEY_TO_LABEL.get(st.get("perf_preset") or self.config_obj.performance.preset, "Cân bằng")
-        src = st.get("capture_source") or ("adb" if self.config_obj.vision.enabled else "tắt")
-        settled_tag = " • Đã khóa trận" if st.get("settled_in_match") else ""
+        preset_lbl = _PRESET_KEY_TO_LABEL.get(st.get("perf_preset") or self.config_obj.performance.preset, "Balanced")
+        src = st.get("capture_source") or ("adb" if self.config_obj.vision.enabled else "off")
+        settled_tag = " • Match locked" if st.get("settled_in_match") else ""
         self._set_label(
             self._m_vis_val,
-            f"{preset_lbl} ({self.config_obj.performance.ocr_threads}T)" if self.config_obj.vision.enabled else "OCR Tắt",
+            f"{preset_lbl} ({self.config_obj.performance.ocr_threads}T)" if self.config_obj.vision.enabled else "OCR Off",
             TEXT_PRIMARY if self.config_obj.vision.enabled else TEXT_SUBTLE,
         )
-        self._set_label(self._m_vis_sub, f"Nguồn: {src}{settled_tag}")
+        self._set_label(self._m_vis_sub, f"Source: {src}{settled_tag}")
 
-        fg = st.get("foreground_package") or "Không rõ"
+        fg = st.get("foreground_package") or "Unknown"
         active_game = st.get("active_game") or ""
         detector = st.get("detector") or ""
-        self._set_label(self._m_app_val, active_game or "Ngoài game", TEXT_PRIMARY)
+        self._set_label(self._m_app_val, active_game or "Not in game", TEXT_PRIMARY)
         self._set_label(self._m_app_sub, f"{fg} ({detector})" if detector else fg)
 
         if active_game:
             self._set_label(self._preview_title, active_game)
-            self._set_label(self._preview_state, st.get("state") or "Đang chơi trên Android", TEXT_PRIMARY)
+            self._set_label(self._preview_state, st.get("state") or "Playing", TEXT_PRIMARY)
             bat_suffix = f" • {battery}%" if battery is not None else ""
-            self._set_label(self._preview_device, f"Thiết bị: {model}{bat_suffix}")
+            self._set_label(self._preview_device, f"Device: {model}{bat_suffix}")
             icon_url = st.get("icon_url") or ""
             if icon_url != self._current_icon_url:
                 self._current_icon_url = icon_url
@@ -1855,13 +1862,13 @@ class DiscordRpcApp(ctk.CTk):
             if self._current_icon_url:
                 self._current_icon_url = ""
                 self._preview_icon_label.configure(image=self._default_game_ctk)
-            self._set_label(self._preview_title, "Đang chờ bạn mở game trên điện thoại...")
+            self._set_label(self._preview_title, "Waiting for a game on your Android phone...")
             self._set_label(
                 self._preview_state,
-                "Mở PUBG Mobile, Liên Quân, Honor of Kings, MLBB hoặc CODM để hiển thị Rich Presence.",
+                "Deep match/map/squad Vision for PUBG Mobile • Simple 'Playing' status for all other games",
                 TEXT_MUTED,
             )
-            self._set_label(self._preview_device, f"Thiết bị: {model}" if adb_ok else "Thiết bị: chưa kết nối")
+            self._set_label(self._preview_device, f"Device: {model}" if adb_ok else "Device: not connected")
 
     def _fetch_preview_icon(self, url: str) -> None:
         pil_img = load_game_icon_image(url, size=152)
@@ -1874,9 +1881,9 @@ class DiscordRpcApp(ctk.CTk):
         if not self._in_tray:
             start_ts = self._latest_state.get("session_start_ts") if self._running else None
             if start_ts is not None:
-                self._set_label(self._preview_timer, f"●  {_format_elapsed(start_ts)} đã trôi qua", GREEN)
+                self._set_label(self._preview_timer, f"●  {_format_elapsed(start_ts)} elapsed", GREEN)
             else:
-                self._set_label(self._preview_timer, "●  00:00 đã trôi qua", TEXT_SUBTLE)
+                self._set_label(self._preview_timer, "●  00:00 elapsed", TEXT_SUBTLE)
         self.after(2000 if self._in_tray else 1000, self._refresh_timer_tick)
 
     def _append_log(self, msg: str) -> None:
@@ -1925,13 +1932,13 @@ class DiscordRpcApp(ctk.CTk):
     # ------------------------------------------------------------ System Tray
     def _start_tray_icon(self) -> None:
         menu = pystray.Menu(
-            pystray.MenuItem("Mở cửa sổ", lambda *_: self.after(0, self._show_from_tray), default=True),
-            pystray.MenuItem("Bật / Dừng RPC", lambda *_: self.after(0, self.toggle_rpc)),
+            pystray.MenuItem("Open Window", lambda *_: self.after(0, self._show_from_tray), default=True),
+            pystray.MenuItem("Start / Stop RPC", lambda *_: self.after(0, self.toggle_rpc)),
             pystray.MenuItem(
-                "Kiểm tra cập nhật",
+                "Check for Updates",
                 lambda *_: self.after(0, self._open_updates_from_tray),
             ),
-            pystray.MenuItem("Thoát hẳn", lambda *_: self.after(0, self.quit_app)),
+            pystray.MenuItem("Quit", lambda *_: self.after(0, self.quit_app)),
         )
         self._tray_icon = pystray.Icon(
             "DiscordRPCAndroid",
@@ -1948,7 +1955,7 @@ class DiscordRpcApp(ctk.CTk):
 
     def _hide_to_tray(self) -> None:
         self._in_tray = True
-        self._emit_log("[GUI] Đã thu gọn xuống khay hệ thống (chế độ tiết kiệm CPU tối đa).")
+        self._emit_log("[GUI] Minimized to System Tray (ultra-low CPU idle mode).")
         self.withdraw()
 
     def _show_from_tray(self) -> None:

@@ -44,7 +44,9 @@ from core.vision import (
     fuzzy_match_dict,
     normalize_frame_for_vision,
 )
+from detectors import create_detector
 from detectors.codm import CodmDetector
+from detectors.generic import GenericGameDetector
 from detectors.moba import MobaDetector, extract_rank_from_text
 from detectors.pubg_mobile import PubgMobileDetector
 from tools.learn_modes import compute_ui_signature, frames_differ
@@ -263,8 +265,8 @@ class VisionAndDetectorTests(unittest.TestCase):
         fake_vision.read_lines.return_value = [("Erangel Chủ đề Squad", 0.9)]
         out1 = detector.analyze(frame, meta)
         self.assertEqual(detector.scene, "LOBBY")
-        self.assertIn("Ở sảnh", out1.state)
-        self.assertIn("Erangel (Sự kiện)", out1.state)
+        self.assertIn("In Lobby", out1.state)
+        self.assertIn("Erangel (Event)", out1.state)
         self.assertIn("Squad", out1.state)
 
         # Frame 2: In-match HUD detected, map info locked from lobby/loading
@@ -285,8 +287,8 @@ class VisionAndDetectorTests(unittest.TestCase):
         out2 = detector.analyze(frame, meta)
         self.assertEqual(detector.scene, "IN_MATCH")
         self.assertTrue(out2.reset_timer)
-        self.assertIn("Trong trận", out2.state)
-        self.assertIn("Erangel (Sự kiện)", out2.state)
+        self.assertIn("In Match", out2.state)
+        self.assertIn("Erangel (Event)", out2.state)
         self.assertIn("Squad 4/4", out2.state)
 
     def test_pubg_detector_parses_real_vn_lobby_ocr(self) -> None:
@@ -305,7 +307,7 @@ class VisionAndDetectorTests(unittest.TestCase):
         ]
         out = detector.analyze(frame, meta)
         self.assertEqual(detector.scene, "LOBBY")
-        self.assertEqual(out.state, "Ở sảnh • Cổ Điển - Rondo - Không Xếp Hạng • Squad • TPP")
+        self.assertEqual(out.state, "In Lobby • Classic - Rondo - Unranked • Squad • TPP")
 
         # Regression: "Tắt Lấp Đầy Đội | TPP4\nC Din - Xép Hang | Erangel" must detect Squad (4), not Duo!
         det2 = PubgMobileDetector(vision=fake_vision, profile_name="pubg_mobile")
@@ -316,9 +318,9 @@ class VisionAndDetectorTests(unittest.TestCase):
         out_live = det2.analyze(frame, meta)
         self.assertEqual(det2.team_mode, "Squad")
         self.assertEqual(det2.max_team_size, 4)
-        self.assertEqual(det2.play_mode, "Cổ Điển")
+        self.assertEqual(det2.play_mode, "Classic")
         self.assertEqual(det2.perspective, "TPP")
-        self.assertEqual(out_live.state, "Ở sảnh • Cổ Điển - Erangel - Xếp Hạng • Squad • TPP")
+        self.assertEqual(out_live.state, "In Lobby • Classic - Erangel - Ranked • Squad • TPP")
 
         # Matchmaking countdown ("01:18" / "41/52") keeps LOBBY; rules popup without % does not trigger LOADING
         det3 = PubgMobileDetector(vision=fake_vision, profile_name="pubg_mobile")
@@ -341,7 +343,7 @@ class VisionAndDetectorTests(unittest.TestCase):
         self.assertEqual(det3.team_mode, "Solo")
         out_rules = det3.analyze(frame, meta)
         self.assertEqual(det3.scene, "LOBBY")  # stays LOBBY, never false-switches to LOADING or WOW
-        self.assertIn("Cổ Điển - Livik - Xếp Hạng", out_rules.state)
+        self.assertIn("Classic - Livik - Ranked", out_rules.state)
 
     def test_pubg_detector_squad_2_player_stability_and_box_clustering(self) -> None:
         fake_vision = MagicMock()
@@ -359,7 +361,7 @@ class VisionAndDetectorTests(unittest.TestCase):
         out_lobby = det.analyze(frame, meta)
         self.assertEqual(det.team_mode, "Squad")
         self.assertEqual(det.max_team_size, 4)
-        self.assertEqual(out_lobby.state, "Ở sảnh • Cổ Điển - Erangel - Xếp Hạng • Squad • TPP")
+        self.assertEqual(out_lobby.state, "In Lobby • Classic - Erangel - Ranked • Squad • TPP")
 
         # Single-frame Lobby OCR glitch reading "TPP 2" must NOT flicker Squad -> Duo
         fake_vision.read_lines.return_value = [
@@ -369,13 +371,6 @@ class VisionAndDetectorTests(unittest.TestCase):
         det.analyze(frame, meta)
         self.assertEqual(det.team_mode, "Squad")
 
-        # In-Match: 2 teammates where Player 1 splits into 2 boxes on same Y row, plus noise boxes
-        # ROI match_teammates is [0.005, 0.12, 0.135, 0.56] (rh=0.44, rw=0.13)
-        # Player 1 at fy=0.33..0.355 -> by=0.477..0.534 (split into 2 boxes!)
-        # Player 2 at fy=0.38..0.405 -> by=0.591..0.648
-        # Giant 3D text at fy=0.35..0.50 -> by=0.523..0.864 (fh=0.15 > 0.049 -> rejected!)
-        # Jump button "Tu Bông Nhay" at fy=0.48..0.538 -> by=0.818..0.950 (fh=0.058 + noise -> rejected!)
-        # Distance marker "18m" at fy=0.52..0.55 -> rejected!
         two_player_boxes = [
             ("Kirito", 0.88, (0.10, 0.477, 0.28, 0.534)),
             ("Hoàng", 0.86, (0.30, 0.480, 0.48, 0.536)),
@@ -395,7 +390,6 @@ class VisionAndDetectorTests(unittest.TestCase):
 
         def step_in_match(tm_boxes: list) -> str:
             if det.scene == "IN_MATCH":
-                # Scene-aware short-circuit checks match_alive FIRST (skips lobby + mode_select!)
                 fake_vision.read_text.side_effect = ["Số Người Chơi 88"]
                 if det._watermark_settled and ((det._in_match_tick + 1) % 5 != 0):
                     fake_vision.read_boxes.side_effect = [tm_boxes]
@@ -417,9 +411,9 @@ class VisionAndDetectorTests(unittest.TestCase):
                 ]
             return det.analyze(frame, meta).state
 
-        # First match frame -> immediately Squad 2/4 + Sử Thi Băng Giá
+        # First match frame -> immediately Squad 2/4 + Arctic Chronicles
         s1 = step_in_match(two_player_boxes)
-        self.assertEqual(s1, "Trong trận • Cổ Điển - Erangel (Sử Thi Băng Giá) - Xếp Hạng • Squad 2/4 • TPP")
+        self.assertEqual(s1, "In Match • Classic - Erangel (Arctic Chronicles) - Ranked • Squad 2/4 • TPP")
 
         # 3 transient occlusion frames where only 1 player is readable must NOT drop to 1/4!
         for _ in range(3):
@@ -443,7 +437,7 @@ class VisionAndDetectorTests(unittest.TestCase):
         meta = GameMetadata(package="com.vng.pubgmobile", name="PUBG Mobile VN", is_game=True, detector="pubg_mobile")
         frame = np.zeros((576, 1280, 3), dtype=np.uint8)
 
-        # Match 1: Event Erangel ("Sử Thi Băng Giá") with adjacent icon noise "IL"
+        # Match 1: Event Erangel ("Arctic Chronicles" from VN OCR "Sö ThiBäng Gid") with adjacent icon noise "IL"
         fake_vision.read_text.side_effect = [
             "4.7.0.21770 2026-11-19 05:45",  # Daytime UTC bar must NOT trigger Lobby!
             "",
@@ -456,12 +450,11 @@ class VisionAndDetectorTests(unittest.TestCase):
         ]
         out1 = det.analyze(frame, meta)
         self.assertEqual(det.scene, "IN_MATCH")
-        self.assertEqual(det.event_name, "Sử Thi Băng Giá")
-        self.assertEqual(out1.large_text, "Erangel - Sử Thi Băng Giá")
-        self.assertIn("Erangel (Sử Thi Băng Giá)", out1.state)
+        self.assertEqual(det.event_name, "Arctic Chronicles")
+        self.assertEqual(out1.large_text, "Erangel - Arctic Chronicles")
+        self.assertIn("Erangel (Arctic Chronicles)", out1.state)
 
-        # Return to Lobby & switch to Nusa Unranked -> event MUST clear (no sticky "Nusa (Sự kiện)"!)
-        # From IN_MATCH, _detect_match runs first (misses on lobby), then _detect_lobby hits!
+        # Return to Lobby & switch to Nusa Unranked -> event MUST clear
         fake_vision.read_text.side_effect = [
             "",          # match_alive default
             "",          # match_alive bright
@@ -479,9 +472,9 @@ class VisionAndDetectorTests(unittest.TestCase):
         self.assertEqual(det.scene, "LOBBY")
         self.assertEqual(det.event_name, "")
         self.assertFalse(det.is_themed_event)
-        self.assertEqual(out_nusa.state, "Ở sảnh • Cổ Điển - Nusa - Không Xếp Hạng • Squad • TPP")
+        self.assertEqual(out_nusa.state, "In Lobby • Classic - Nusa - Unranked • Squad • TPP")
 
-        # Switch play mode in Lobby from Cổ Điển -> Đấu Trường (Arena) -> play_mode MUST update!
+        # Switch play mode in Lobby from Classic -> Arena -> play_mode MUST update!
         fake_vision.read_text.side_effect = None
         fake_vision.read_text.return_value = "BẮT ĐẦU"
         fake_vision.read_lines.return_value = [
@@ -489,19 +482,19 @@ class VisionAndDetectorTests(unittest.TestCase):
             ("Đấu Trường | Kho Vũ Khí", 0.90),
         ]
         out_arena = det.analyze(frame, meta)
-        self.assertEqual(det.play_mode, "Đấu Trường")
-        self.assertIn("Đấu Trường - Arena (TDM)", out_arena.state)
+        self.assertEqual(det.play_mode, "Arena")
+        self.assertIn("Arena (TDM)", out_arena.state)
 
         # Future unlisted themed event watermark -> dynamically extracted!
         det_future = PubgMobileDetector(vision=fake_vision, profile_name="pubg_mobile")
         fake_vision.read_text.side_effect = ["", "", "", "Số Người Chơi 100"]
         fake_vision.read_boxes.side_effect = [
-            [("Vương Quốc Rồng - Erangel - Xếp Hạng", 0.90, (0.15, 0.5, 0.98, 0.95))],
+            [("Dragon Realm - Erangel - Ranked", 0.90, (0.15, 0.5, 0.98, 0.95))],
             [],
         ]
         out_future = det_future.analyze(frame, meta)
-        self.assertEqual(det_future.event_name, "Vương Quốc Rồng")
-        self.assertIn("Erangel (Vương Quốc Rồng)", out_future.state)
+        self.assertEqual(det_future.event_name, "Dragon Realm")
+        self.assertIn("Erangel (Dragon Realm)", out_future.state)
 
         # Non-event watermark (2 frames on a new unsettled match) clears stale event cleanly
         det_future._watermark_settled = False
@@ -514,8 +507,23 @@ class VisionAndDetectorTests(unittest.TestCase):
             out_clean = det_future.analyze(frame, meta)
         self.assertEqual(det_future.event_name, "")
         self.assertFalse(det_future.is_themed_event)
-        self.assertNotIn("Vương Quốc Rồng", out_clean.state)
-        self.assertIn("Livik - Xếp Hạng", out_clean.state)
+        self.assertNotIn("Dragon Realm", out_clean.state)
+        self.assertIn("Livik - Ranked", out_clean.state)
+
+    def test_non_pubg_games_use_generic_playing_only(self) -> None:
+        aov_meta = GameMetadata(package="com.garena.game.kgvn", name="Arena of Valor", is_game=True, detector="moba")
+        codm_meta = GameMetadata(package="com.vng.codmvn", name="Call of Duty: Mobile", is_game=True, detector="codm")
+        pubg_meta = GameMetadata(package="com.vng.pubgmobile", name="PUBG Mobile VN", is_game=True, detector="pubg_mobile")
+
+        det_aov = create_detector(aov_meta, vision=None)
+        det_codm = create_detector(codm_meta, vision=None)
+        det_pubg = create_detector(pubg_meta, vision=None)
+
+        self.assertIsInstance(det_aov, GenericGameDetector)
+        self.assertIsInstance(det_codm, GenericGameDetector)
+        self.assertIsInstance(det_pubg, PubgMobileDetector)
+        self.assertEqual(det_aov.analyze(None, aov_meta).state, "Playing")
+        self.assertEqual(det_codm.analyze(None, codm_meta, device_tag="V2426A • 85%").state, "Playing • V2426A • 85%")
 
     def test_moba_detector_caches_rank_into_match(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

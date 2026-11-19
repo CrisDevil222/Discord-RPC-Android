@@ -70,7 +70,7 @@ def find_adb_executable(configured_path: str = "") -> str:
             return str(candidate)
 
     raise FileNotFoundError(
-        "Không tìm thấy adb.exe. Hãy cài Android Platform Tools hoặc điền 'adb_path' trong config.json."
+        "adb.exe not found. Please install Android Platform Tools or set 'adb_path' in config.json."
     )
 
 
@@ -221,7 +221,7 @@ class AdbClient:
         if unauthorized:
             self.active_serial = None
             raise PermissionError(
-                f"Thiết bị {unauthorized[0].serial} chưa được cấp quyền USB Debugging trên màn hình điện thoại."
+                f"Device {unauthorized[0].serial} is unauthorized. Please accept the USB Debugging prompt on your phone."
             )
 
         if self.connection_mode == "usb":

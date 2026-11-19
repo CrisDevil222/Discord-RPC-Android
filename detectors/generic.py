@@ -1,4 +1,4 @@
-"""Fallback detector for any game without a dedicated vision profile."""
+"""Lightweight detector for all non-PUBG Mobile games (displays simple Playing status)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from detectors.base import BaseGameDetector, PresenceOutput
 
 
 class GenericGameDetector(BaseGameDetector):
-    """Generic detector displaying game title, icon, and device status."""
+    """Generic detector displaying game title, icon, and simple Playing state."""
 
     def analyze(
         self,
@@ -19,7 +19,7 @@ class GenericGameDetector(BaseGameDetector):
         meta: GameMetadata,
         device_tag: str = "",
     ) -> PresenceOutput:
-        state_text = f"Đang chơi • {device_tag}" if device_tag else "Đang chơi trên Android"
+        state_text = f"Playing • {device_tag}" if device_tag else "Playing"
         return PresenceOutput(
             details=meta.name,
             state=state_text,

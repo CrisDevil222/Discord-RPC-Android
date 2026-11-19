@@ -28,30 +28,26 @@
     "play_store_id": "com.tencent.ig"
   },
   "com.garena.game.kgvn": {
-    "name": "Liên Quân Mobile",
-    "detector": "moba",
-    "profile": "lien_quan",
+    "name": "Arena of Valor",
+    "detector": "generic",
     "image": "",
     "play_store_id": "com.garena.game.kgvn"
   },
   "com.levelinfinite.sgameGlobal": {
     "name": "Honor of Kings",
-    "detector": "moba",
-    "profile": "hok",
+    "detector": "generic",
     "image": "",
     "play_store_id": "com.levelinfinite.sgameGlobal"
   },
   "com.hhgame.mlbbvn": {
     "name": "Mobile Legends: Bang Bang",
-    "detector": "moba",
-    "profile": "mlbb",
+    "detector": "generic",
     "image": "",
     "play_store_id": "com.hhgame.mlbbvn"
   },
   "com.vng.codmvn": {
-    "name": "Call of Duty: Mobile VN",
-    "detector": "codm",
-    "profile": "codm",
+    "name": "Call of Duty: Mobile",
+    "detector": "generic",
     "image": "",
     "play_store_id": "com.vng.codmvn"
   },

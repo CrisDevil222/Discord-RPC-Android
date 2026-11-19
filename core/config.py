@@ -45,7 +45,7 @@ DEFAULT_CLIENT_ID = "1454094403076358187"
 
 PERFORMANCE_PRESETS: dict[str, dict[str, Any]] = {
     "eco": {
-        "label": "Tiết kiệm CPU (Siêu nhẹ)",
+        "label": "Eco CPU (Ultra Light)",
         "check_interval_sec": 2.5,
         "vision_interval_sec": 4.0,
         "in_match_vision_interval_sec": 8.0,
@@ -57,7 +57,7 @@ PERFORMANCE_PRESETS: dict[str, dict[str, Any]] = {
         "low_priority_process": True,
     },
     "balanced": {
-        "label": "Cân bằng (Khuyên dùng)",
+        "label": "Balanced (Recommended)",
         "check_interval_sec": 2.0,
         "vision_interval_sec": 2.5,
         "in_match_vision_interval_sec": 6.0,
@@ -69,7 +69,7 @@ PERFORMANCE_PRESETS: dict[str, dict[str, Any]] = {
         "low_priority_process": True,
     },
     "fast": {
-        "label": "Nhanh (Phản hồi cao)",
+        "label": "Fast (High Responsiveness)",
         "check_interval_sec": 1.5,
         "vision_interval_sec": 1.5,
         "in_match_vision_interval_sec": 3.5,

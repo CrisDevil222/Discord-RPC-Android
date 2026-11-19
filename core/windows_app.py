@@ -127,7 +127,7 @@ def set_startup_enabled(
 ) -> tuple[bool, str]:
     """Enable or disable automatic launch with Windows (per-user HKCU Run key)."""
     if sys.platform != "win32":
-        return False, "Chỉ hỗ trợ trên Windows."
+        return False, "Windows only."
     try:
         import winreg
 
@@ -135,14 +135,14 @@ def set_startup_enabled(
             if enabled:
                 cmd = get_current_launch_command(minimized=minimized, exe_path=exe_path)
                 winreg.SetValueEx(key, APP_ID, 0, winreg.REG_SZ, cmd)
-                return True, "Đã bật khởi động cùng Windows."
+                return True, "Enabled Start with Windows."
             try:
                 winreg.DeleteValue(key, APP_ID)
             except FileNotFoundError:
                 pass
-            return True, "Đã tắt khởi động cùng Windows."
+            return True, "Disabled Start with Windows."
     except OSError as exc:
-        return False, f"Không chỉnh được Registry Startup: {exc}"
+        return False, f"Failed to update Startup Registry: {exc}"
 
 
 def create_windows_shortcut(
@@ -225,7 +225,7 @@ def install_to_windows(
 ) -> tuple[bool, str, Optional[Path]]:
     """Install Discord RPC Android into %LOCALAPPDATA%\\Programs with Start Menu, Desktop & Apps entry."""
     if sys.platform != "win32":
-        return False, "Chỉ hỗ trợ cài đặt trên Windows.", None
+        return False, "Windows installation is supported on Windows only.", None
 
     from core.app_icon import ensure_ico_file
     from core.config import BASE_DIR
@@ -243,13 +243,13 @@ def install_to_windows(
                 source_exe = dist_candidate
 
     if source_exe is None or not source_exe.is_file():
-        return False, "Chưa có file Discord-RPC-Android.exe để cài đặt (hãy build .exe trước).", None
+        return False, "Discord-RPC-Android.exe not found (build the .exe first).", None
 
     try:
         if source_exe.resolve() != target_exe.resolve():
             shutil.copy2(source_exe, target_exe)
     except OSError as exc:
-        return False, f"Không sao chép được file cài đặt vào {install_dir}: {exc}", None
+        return False, f"Failed to copy executable to {install_dir}: {exc}", None
 
     # Carry over user config.json / games.json if migrating from portable location
     for fname in ("config.json", "games.json"):
@@ -282,13 +282,13 @@ def install_to_windows(
     if enable_startup is True or (enable_startup is None and is_startup_enabled()):
         set_startup_enabled(True, minimized=start_minimized, exe_path=target_exe)
 
-    return True, f"Đã cài đặt thành công vào {install_dir} (Start Menu & Desktop).", target_exe
+    return True, f"Installed successfully to {install_dir} (Start Menu & Desktop).", target_exe
 
 
 def uninstall_from_windows() -> tuple[bool, str]:
     """Remove Start Menu/Desktop shortcuts, Startup entry, and Installed Apps registration."""
     if sys.platform != "win32":
-        return False, "Chỉ hỗ trợ trên Windows."
+        return False, "Windows only."
 
     set_startup_enabled(False)
 
@@ -333,7 +333,7 @@ def uninstall_from_windows() -> tuple[bool, str]:
         except OSError:
             pass
 
-    return True, "Đã gỡ lối tắt, mục khởi động và đăng ký ứng dụng khỏi Windows."
+    return True, "Removed shortcuts, startup entry, and Windows app registration."
 
 
 def open_folder_in_explorer(path: Path) -> None:

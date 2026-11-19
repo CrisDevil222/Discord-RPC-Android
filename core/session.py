@@ -76,7 +76,7 @@ class RpcSessionController:
 
     def _clear_session(self, reason: str) -> None:
         if self.active_package is not None:
-            self.log(f"[RPC] Đã dừng hiển thị ({reason}).")
+            self.log(f"[RPC] Cleared presence ({reason}).")
         if self.active_detector is not None:
             self.active_detector.reset()
         if self.screen_grabber is not None:
@@ -160,19 +160,19 @@ class RpcSessionController:
             snapshot = self.adb.get_device_snapshot()
         except PermissionError as exc:
             self.log(f"[!] {exc}")
-            self._handle_away(ts, "chưa cấp quyền ADB")
+            self._handle_away(ts, "ADB unauthorized")
             self._emit_state(error=str(exc))
             return
 
         if snapshot is None:
             self._last_device_active = False
-            self._handle_away(ts, "mất kết nối ADB")
+            self._handle_away(ts, "ADB disconnected")
             self._emit_state()
             return
 
         if not snapshot.is_screen_on or not snapshot.foreground_package:
             self._last_device_active = False
-            self._handle_away(ts, "màn hình tắt")
+            self._handle_away(ts, "screen off")
             self._emit_state(snapshot=snapshot)
             return
 
@@ -180,7 +180,7 @@ class RpcSessionController:
 
         pkg = snapshot.foreground_package
         if pkg != self.last_logged_pkg:
-            self.log(f"[System] App hiện tại: {pkg}")
+            self.log(f"[System] Foreground app: {pkg}")
             self.last_logged_pkg = pkg
 
         if pkg in self.config.ignore_packages:
@@ -191,7 +191,7 @@ class RpcSessionController:
         meta = self.resolver.resolve(pkg, self.known_games)
 
         if not meta.is_game:
-            self._handle_away(ts, f"chuyển sang {pkg}")
+            self._handle_away(ts, f"switched to {pkg}")
             self._emit_state(snapshot=snapshot)
             return
 
@@ -211,7 +211,8 @@ class RpcSessionController:
             self.last_ocr_ts = 0.0
             self.last_frame_sig = None
             self.last_logged_state = ""
-            self.log(f"[+] Phát hiện game: {meta.name} (detector={meta.detector})")
+            mode_tag = "pubg_mobile" if not isinstance(self.active_detector, GenericGameDetector) else "generic"
+            self.log(f"[+] Game detected: {meta.name} (detector={mode_tag})")
 
         assert self.active_detector is not None
         frame = None

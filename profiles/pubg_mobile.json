@@ -7,15 +7,60 @@
     460
   ],
   "rois": {
-    "lobby_start_btn": [0.03, 0.825, 0.22, 0.955],
-    "lobby_mode_card": [0.03, 0.675, 0.23, 0.83],
-    "lobby_squad_list": [0.01, 0.14, 0.22, 0.45],
-    "mode_select_sidebar": [0.02, 0.24, 0.17, 0.64],
-    "loading_header": [0.05, 0.72, 0.92, 0.86],
-    "match_alive": [0.005, 0.005, 0.20, 0.085],
-    "match_alive_alt": [0.70, 0.01, 0.88, 0.13],
-    "match_map_watermark": [0.62, 0.92, 0.998, 0.998],
-    "match_teammates": [0.005, 0.12, 0.135, 0.56]
+    "lobby_start_btn": [
+      0.03,
+      0.825,
+      0.22,
+      0.955
+    ],
+    "lobby_mode_card": [
+      0.03,
+      0.675,
+      0.23,
+      0.83
+    ],
+    "lobby_squad_list": [
+      0.01,
+      0.14,
+      0.22,
+      0.45
+    ],
+    "mode_select_sidebar": [
+      0.02,
+      0.24,
+      0.17,
+      0.64
+    ],
+    "loading_header": [
+      0.05,
+      0.72,
+      0.92,
+      0.86
+    ],
+    "match_alive": [
+      0.005,
+      0.005,
+      0.20,
+      0.085
+    ],
+    "match_alive_alt": [
+      0.70,
+      0.01,
+      0.88,
+      0.13
+    ],
+    "match_map_watermark": [
+      0.62,
+      0.92,
+      0.998,
+      0.998
+    ],
+    "match_teammates": [
+      0.005,
+      0.12,
+      0.135,
+      0.56
+    ]
   },
   "templates": {
     "lobby_start": "assets/templates/pubg/lobby_start.png",
@@ -71,7 +116,7 @@
       "world of wonder",
       "wow"
     ],
-    "Sân tập": [
+    "Training Grounds": [
       "training",
       "tập huấn",
       "khu huấn luyện",
@@ -82,7 +127,7 @@
     ]
   },
   "play_modes": {
-    "Cổ Điển": [
+    "Classic": [
       "cổ điển",
       "co dien",
       "c dien",
@@ -91,12 +136,12 @@
       "c diển",
       "classic"
     ],
-    "Royale Tối Thượng": [
+    "Ultimate Royale": [
       "royale tối thượng",
       "royale toi thuong",
       "ultimate royale"
     ],
-    "Đấu Trường": [
+    "Arena": [
       "đấu trường",
       "dau truong",
       "arena",
@@ -113,16 +158,17 @@
       "world of wonder",
       "wow"
     ],
-    "Con Đường Vinh Quang": [
+    "Path of Glory": [
       "con đường vinh quang",
-      "con duong vinh quang"
+      "con duong vinh quang",
+      "path of glory"
     ],
-    "Hỏa Lực": [
+    "Payload": [
       "hỏa lực",
       "hoa luc",
       "payload"
     ],
-    "Giải Trí": [
+    "Arcade": [
       "giải trí",
       "giai tri",
       "arcade",
@@ -131,7 +177,7 @@
       "bắn tỉa",
       "sniper"
     ],
-    "Sân Tập": [
+    "Training": [
       "sân tập",
       "san tap",
       "training",
@@ -174,7 +220,7 @@
     "FPP"
   ],
   "themed_events": {
-    "Sử Thi Băng Giá": [
+    "Arctic Chronicles": [
       "sử thi băng giá",
       "su thi bang gia",
       "thi bang gia",
@@ -184,9 +230,6 @@
       "thrbang gid",
       "băng giá",
       "bang gia",
-      "arctic chronicles"
-    ],
-    "Biên Niên Sử Băng Tuyết": [
       "biên niên sử băng tuyết",
       "bien nien su bang tuyet",
       "biên niên sử",
@@ -194,7 +237,8 @@
       "băng tuyết",
       "bang tuyet",
       "băng tụ",
-      "bang tu"
+      "bang tu",
+      "arctic chronicles"
     ],
     "Aftermath": [
       "aftermath",
@@ -219,7 +263,8 @@
     "unranked",
     "royale tối thượng",
     "ultimate royale",
-    "bản đồ ngẫu nhiên"
+    "bản đồ ngẫu nhiên",
+    "random map"
   ],
   "lobby_keywords": [
     "bắt đầu",
@@ -244,14 +289,18 @@
     "killed",
     "tiêu diệt",
     "eliminated",
-    "trợ giúp"
+    "trợ giúp",
+    "assists"
   ],
   "loading_keywords": [
-    "ban pan",
+    "ban pan 3",
     "hệ thống an ninh",
+    "he thong an ninh",
+    "security system",
     "đang quét",
+    "dang quet",
     "đang tải",
-    "loading",
-    "mẹo:"
+    "dang tai",
+    "loading"
   ]
 }

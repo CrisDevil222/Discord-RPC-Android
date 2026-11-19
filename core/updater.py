@@ -97,11 +97,11 @@ def check_for_updates(
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403, 404) and not token:
             msg = (
-                "Repo GitHub đang ở chế độ Private. Hãy đăng nhập `gh auth login` "
-                "hoặc nhập GitHub Token trong mục Cập nhật để tự động kiểm tra."
+                "GitHub repository is private. Please sign in via `gh auth login` "
+                "or enter a GitHub Token in Updates to check automatically."
             )
         else:
-            msg = f"Không kiểm tra được cập nhật (HTTP {exc.code})."
+            msg = f"Failed to check for updates (HTTP {exc.code})."
         return UpdateInfo(
             current_version=current_version,
             latest_version=current_version,
@@ -117,7 +117,7 @@ def check_for_updates(
             tag_name=f"v{current_version}",
             release_url=f"https://github.com/{repo}/releases",
             auth_source=auth_source,
-            error=f"Lỗi kết nối máy chủ cập nhật: {exc}",
+            error=f"Update server connection error: {exc}",
         )
 
     tag = str(data.get("tag_name") or "").strip()
@@ -165,7 +165,7 @@ def download_update_asset(
         download_url = info.asset_download_url
         headers = _github_headers(token, accept="application/octet-stream")
     else:
-        raise ValueError("Bản phát hành không có file .exe đính kèm.")
+        raise ValueError("This release does not include an .exe asset.")
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = destination.with_suffix(destination.suffix + ".part")
@@ -194,7 +194,7 @@ def download_update_asset(
         magic = check_handle.read(2)
     if magic != b"MZ" or downloaded < 1_000_000:
         tmp_path.unlink(missing_ok=True)
-        raise ValueError("File tải về không phải file .exe hợp lệ.")
+        raise ValueError("Downloaded file is not a valid Windows .exe binary.")
 
     tmp_path.replace(destination)
     return destination

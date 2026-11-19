@@ -81,19 +81,19 @@ def _cmd_list_games(adb, resolver) -> int:
         return 1
 
     if not serial:
-        print("[-] Không tìm thấy thiết bị Android nào qua USB hoặc Wi-Fi ADB.")
+        print("[-] No Android device found via USB or Wi-Fi ADB.")
         return 1
 
-    print(f"[+] Đang kết nối: {serial} ({adb.device_model or 'Android'})")
+    print(f"[+] Connected: {serial} ({adb.device_model or 'Android'})")
     detected = adb.get_installed_game_packages()
     registry_pkgs = set(resolver.registry.all_packages().keys())
     all_pkgs = sorted(detected | registry_pkgs)
 
     if not all_pkgs:
-        print("[-] Không tìm thấy game nào.")
+        print("[-] No games found.")
         return 0
 
-    print(f"\n{'Package':<36} | {'Tên hiển thị':<28} | {'Detector':<12} | {'Nguồn'}")
+    print(f"\n{'Package':<36} | {'Display Name':<28} | {'Detector':<12} | {'Source'}")
     print("-" * 98)
     for pkg in all_pkgs:
         meta = resolver.resolve(pkg, detected)
@@ -120,7 +120,7 @@ def _attach_parent_console_if_needed() -> None:
 
 
 def _configure_console_utf8() -> None:
-    """Ensure Vietnamese UTF-8 output works cleanly on Windows consoles and frozen .exe."""
+    """Ensure UTF-8 output works cleanly on Windows consoles and frozen .exe."""
     if sys.platform == "win32":
         try:
             import ctypes
@@ -142,7 +142,7 @@ def _configure_console_utf8() -> None:
 def _pause_if_frozen() -> None:
     if getattr(sys, "frozen", False) and sys.stdin and sys.stdin.isatty():
         try:
-            input("\nNhấn Enter để thoát...")
+            input("\nPress Enter to exit...")
         except EOFError:
             pass
 
@@ -160,22 +160,22 @@ def _show_windows_message(title: str, message: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Discord Rich Presence cho game Android qua ADB + Vision")
-    parser.add_argument("--config", type=Path, default=None, help="Đường dẫn file config.json")
-    parser.add_argument("--cli", action="store_true", help="Chạy chế độ dòng lệnh (không mở giao diện)")
-    parser.add_argument("--minimized", action="store_true", help="Khởi chạy thu gọn xuống khay hệ thống")
-    parser.add_argument("--list-games", action="store_true", help="Liệt kê các game đang detect được trên điện thoại")
-    parser.add_argument("--once", action="store_true", help="Chạy 1 chu kỳ kiểm tra rồi thoát")
-    parser.add_argument("--scrcpy", action="store_true", help="Tự mở scrcpy nếu chưa mở và đọc khung hình từ scrcpy")
-    parser.add_argument("--install", action="store_true", help="Cài ứng dụng vào Windows (Start Menu & Desktop)")
-    parser.add_argument("--uninstall", action="store_true", help="Gỡ lối tắt và đăng ký ứng dụng khỏi Windows")
-    parser.add_argument("--check-update", action="store_true", help="Kiểm tra phiên bản mới trên GitHub Releases")
-    parser.add_argument("--version", action="store_true", help="Hiển thị phiên bản ứng dụng")
+    parser = argparse.ArgumentParser(description="Discord Rich Presence for Android games via ADB + PUBG Mobile Vision")
+    parser.add_argument("--config", type=Path, default=None, help="Path to config.json")
+    parser.add_argument("--cli", action="store_true", help="Run in terminal CLI mode (no GUI)")
+    parser.add_argument("--minimized", action="store_true", help="Start minimized to the System Tray")
+    parser.add_argument("--list-games", action="store_true", help="List games detected on phone and games.json")
+    parser.add_argument("--once", action="store_true", help="Run one polling cycle and exit")
+    parser.add_argument("--scrcpy", action="store_true", help="Launch visible scrcpy window for frame capture")
+    parser.add_argument("--install", action="store_true", help="Install app into Windows (Start Menu & Desktop)")
+    parser.add_argument("--uninstall", action="store_true", help="Remove Windows shortcuts and app registration")
+    parser.add_argument("--check-update", action="store_true", help="Check GitHub Releases for a newer version")
+    parser.add_argument("--version", action="store_true", help="Print application version")
     parser.add_argument(
         "--capture-source",
         choices=["auto", "scrcpy", "adb"],
         default=None,
-        help="Chọn nguồn lấy ảnh màn hình (auto ưu tiên cửa sổ scrcpy nếu đang mở)",
+        help="Frame capture source (auto prefers scrcpy over ADB)",
     )
     args = parser.parse_args(argv)
 
@@ -224,10 +224,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[!] {info.error}")
             return 1
         if info.is_update_available:
-            print(f"[+] Có phiên bản mới: v{info.latest_version} (hiện tại: v{info.current_version})")
-            print(f"    Link: {info.release_url}")
+            print(f"[+] Update available: v{info.latest_version} (current: v{info.current_version})")
+            print(f"    URL: {info.release_url}")
         else:
-            print(f"[+] Bạn đang dùng phiên bản mới nhất (v{info.current_version}).")
+            print(f"[+] You are already on the latest version (v{info.current_version}).")
         return 0
 
     from core.windows_app import SingleInstanceGuard, set_process_low_priority
@@ -240,8 +240,8 @@ def main(argv: list[str] | None = None) -> int:
         if not guard.acquire():
             _show_windows_message(
                 APP_NAME,
-                "Ứng dụng đang chạy ngầm ở khay hệ thống (góc phải thanh Taskbar).\n"
-                "Nhấp đúp biểu tượng Discord RPC Android ở khay hệ thống để mở lại cửa sổ.",
+                "Discord RPC Android is already running in the System Tray (bottom-right of your taskbar).\n"
+                "Double-click its tray icon to reopen the window.",
             )
             return 0
         try:
@@ -265,26 +265,26 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_list_games(adb, resolver)
 
     if not config.is_client_id_configured:
-        print("[!] Bạn chưa điền Discord Application Client ID!")
-        print(f"    Hãy mở {BASE_DIR / 'config.json'} và sửa 'client_id', hoặc đặt biến môi trường DISCORD_CLIENT_ID.")
+        print("[!] Discord Application Client ID is not configured!")
+        print(f"    Edit 'client_id' in {BASE_DIR / 'config.json'} or set DISCORD_CLIENT_ID.")
         if not args.once:
             _pause_if_frozen()
         return 1
 
-    print(f"[*] Đang khởi động {APP_NAME} v{APP_VERSION}...")
+    print(f"[*] Starting {APP_NAME} v{APP_VERSION}...")
     print(
         f"[*] ADB: {adb.adb_path} (mode={config.connection_mode}) | "
-        f"Hiệu năng: {config.performance.preset} ({config.performance.ocr_threads} luồng OCR)"
+        f"Performance: {config.performance.preset} ({config.performance.ocr_threads} OCR threads)"
     )
     print(
-        f"[*] Vision OCR: {'BẬT' if config.vision.enabled else 'TẮT'} "
-        f"(nguồn: {grabber.mode}) | Auto-detect game mới: {'BẬT' if config.auto_detect_games else 'TẮT'}"
+        f"[*] PUBG Mobile Vision OCR: {'ON' if config.vision.enabled else 'OFF'} "
+        f"(source: {grabber.mode}) | Auto-detect new games: {'ON' if config.auto_detect_games else 'OFF'}"
     )
 
     if controller.presence.connect():
-        print("[+] Đã kết nối Discord Desktop IPC!")
+        print("[+] Connected to Discord Desktop IPC!")
     else:
-        print("[!] Chưa kết nối được Discord Desktop (sẽ tự kết nối lại khi bạn mở Discord).")
+        print("[!] Waiting for Discord Desktop (will auto-reconnect once opened).")
 
     try:
         while True:
@@ -293,9 +293,9 @@ def main(argv: list[str] | None = None) -> int:
                 break
             time.sleep(controller.recommended_sleep_sec)
     except KeyboardInterrupt:
-        print("\n[*] Đang dừng Discord RPC...")
+        print("\n[*] Stopping Discord RPC...")
     except Exception as exc:
-        print(f"\n[!] Lỗi khi chạy: {exc}")
+        print(f"\n[!] Runtime error: {exc}")
         if not args.once:
             _pause_if_frozen()
         return 1

@@ -72,6 +72,19 @@ _RANKED_NOISE = (
 )
 
 
+_UNRANKED_WORD_RE = re.compile(r"\bunranked\b", re.IGNORECASE)
+_RANKED_WORD_RE = re.compile(r"\branked\b", re.IGNORECASE)
+
+
+def _detect_ranked_label(text: str) -> str:
+    """Detect Ranked vs Unranked accurately without letting 'unranked' fuzzy-match '- ranked'."""
+    if _UNRANKED_WORD_RE.search(text) or contains_any_keyword(text, ["khong xep", "không xếp"], score_cutoff=80.0):
+        return "Unranked"
+    if _RANKED_WORD_RE.search(text) or contains_any_keyword(text, ["xếp hạng", "xep hang", "xp hang"], score_cutoff=78.0):
+        return "Ranked"
+    return ""
+
+
 class PubgMobileDetector(BaseGameDetector):
     """Detects Lobby vs Loading vs In-Match, Game Mode, Map, Themed Event, Perspective, and Squad size."""
 
@@ -390,10 +403,9 @@ class PubgMobileDetector(BaseGameDetector):
 
         # Lock ranked label once established in-match so OCR noise ("Khiang Xp Hang") never flips Unranked -> Ranked
         if not self.ranked_label:
-            if contains_any_keyword(joined, ["khong xep", "không xếp", "unranked"], score_cutoff=80.0):
-                self.ranked_label = "Không Xếp Hạng"
-            elif contains_any_keyword(joined, ["xếp hạng", "xep hang", "xp hang", "ranked"], score_cutoff=78.0):
-                self.ranked_label = "Xếp Hạng"
+            detected_ranked = _detect_ranked_label(joined)
+            if detected_ranked:
+                self.ranked_label = detected_ranked
 
         # 1) Match known themed events on full watermark line
         matched_event = self._match_themed_event(best_line, score_cutoff=80.0)
@@ -841,10 +853,9 @@ class PubgMobileDetector(BaseGameDetector):
             self.event_name = ""
 
         if not lock_ranked or not self.ranked_label:
-            if contains_any_keyword(text, ["khong xep", "không xếp", "unranked"], score_cutoff=80.0):
-                self.ranked_label = "Không Xếp Hạng"
-            elif contains_any_keyword(text, ["xếp hạng", "xep hang", "xp hang", "ranked"], score_cutoff=78.0):
-                self.ranked_label = "Xếp Hạng"
+            detected_ranked = _detect_ranked_label(text)
+            if detected_ranked:
+                self.ranked_label = detected_ranked
             elif map_changed or not preserve_existing:
                 self.ranked_label = ""
 
@@ -933,15 +944,15 @@ class PubgMobileDetector(BaseGameDetector):
     def _format_state(self, device_tag: str) -> str:
         parts: list[str] = []
         if self.scene == "LOBBY":
-            parts.append("Ở sảnh")
+            parts.append("In Lobby")
         elif self.scene == "MODE_SELECT":
-            parts.append("Đang chọn bản đồ")
+            parts.append("Selecting Map")
         elif self.scene == "LOADING":
-            parts.append("Đang vào trận")
+            parts.append("Loading Match")
         elif self.scene == "IN_MATCH":
-            parts.append("Trong trận")
+            parts.append("In Match")
         else:
-            return f"Đang chơi • {device_tag}" if device_tag else "Đang chơi trên Android"
+            return f"Playing • {device_tag}" if device_tag else "Playing"
 
         def build_mode_segment(include_play_mode: bool) -> str:
             mode_parts: list[str] = []
@@ -955,14 +966,14 @@ class PubgMobileDetector(BaseGameDetector):
                 if self.event_name and self.event_name.lower() not in self.map_name.lower():
                     map_part = f"{self.map_name} ({self.event_name})"
                 elif self.is_themed_event:
-                    map_part = f"{self.map_name} (Sự kiện)"
+                    map_part = f"{self.map_name} (Event)"
                 else:
                     map_part = self.map_name
                 mode_parts.append(map_part)
             elif self.event_name:
                 mode_parts.append(self.event_name)
             elif self.is_themed_event and mode_parts:
-                mode_parts[-1] = f"{mode_parts[-1]} (Sự kiện)"
+                mode_parts[-1] = f"{mode_parts[-1]} (Event)"
             if self.ranked_label:
                 mode_parts.append(self.ranked_label)
             return " - ".join(mode_parts)
