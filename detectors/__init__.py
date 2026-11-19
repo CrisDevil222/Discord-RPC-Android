@@ -11,9 +11,13 @@ from detectors.generic import GenericGameDetector
 from detectors.pubg_mobile import PubgMobileDetector
 
 
-def create_detector(meta: GameMetadata, vision: Optional[VisionEngine] = None) -> BaseGameDetector:
+def create_detector(
+    meta: GameMetadata,
+    vision: Optional[VisionEngine] = None,
+    language: str = "en",
+) -> BaseGameDetector:
     """Instantiate PUBG Mobile deep detector or lightweight generic detector for all other games."""
     key = meta.detector.lower()
     if key == "pubg_mobile":
-        return PubgMobileDetector(vision=vision, profile_name=meta.profile or "pubg_mobile")
-    return GenericGameDetector(vision=vision, profile_name="")
+        return PubgMobileDetector(vision=vision, profile_name=meta.profile or "pubg_mobile", language=language)
+    return GenericGameDetector(vision=vision, profile_name="", language=language)

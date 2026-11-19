@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from core.config import BASE_DIR, GameRegistry, ensure_user_config_exists, load_config
+from core.i18n import tr
 from core.version import APP_NAME, APP_VERSION
 
 
@@ -240,8 +241,7 @@ def main(argv: list[str] | None = None) -> int:
         if not guard.acquire():
             _show_windows_message(
                 APP_NAME,
-                "Discord RPC Android is already running in the System Tray (bottom-right of your taskbar).\n"
-                "Double-click its tray icon to reopen the window.",
+                tr(config.language, "already_running_msg"),
             )
             return 0
         try:

@@ -4,8 +4,9 @@ Displays live Discord Rich Presence for Android games from your PC over USB or W
 
 ## Key Features
 
-- **PUBG Mobile Deep Detection (`detectors/pubg_mobile.py`):** Works across PUBG Mobile VN / Global / Flash / BETA — reads both Vietnamese and English in-game UI and outputs clean **English** Discord Rich Presence (e.g., `In Match • Classic - Erangel (Arctic Chronicles) - Ranked • Squad 2/4 • TPP`).
-- **Lightweight Generic Mode for All Other Games (`detectors/generic.py`):** Every other Android game (Arena of Valor, Honor of Kings, MLBB, Call of Duty: Mobile, Zenless Zone Zero, and auto-detected Play Store games) shows a clean `Playing` status with official Play Store artwork — with zero Vision OCR or `scrcpy` overhead.
+- **PUBG Mobile Deep Detection (`detectors/pubg_mobile.py`):** Works across PUBG Mobile VN / Global / Flash / BETA — reads both Vietnamese and English in-game UI and outputs clean **English** or **Vietnamese** Discord Rich Presence (switchable anytime, e.g., `In Match • Classic - Erangel (Arctic Chronicles) - Ranked • Squad 2/4 • TPP` or `Trong trận • Cổ Điển - Erangel (Sử Thi Băng Giá) - Xếp Hạng • Squad 2/4 • TPP`).
+- **Lightweight Generic Mode for All Other Games (`detectors/generic.py`):** Every other Android game (Garena Liên Quân Mobile, Honor of Kings, MLBB, Call of Duty: Mobile, Zenless Zone Zero, and auto-detected Play Store games) shows a clean `Playing` / `Đang chơi` status with official Play Store artwork (device model & battery hidden by default) — with zero Vision OCR or `scrcpy` overhead.
+- **Bilingual UI & Rich Presence (`core/i18n.py`):** Switch instantly between **English** and **Tiếng Việt** directly from the sidebar or Settings without restarting the app.
 - **Ultra-Low CPU Usage (`core/vision.py`, `core/screen_grabber.py`, `core/session.py`):**
   - ONNX Runtime limited to 2 threads by default (`allow_spinning=0`, `Det.limit_type="max"`, `cv2.setNumThreads(2)`).
   - Runs app & hidden `scrcpy` (1 FPS, 960px, 1 Mbps) at `BELOW_NORMAL_PRIORITY_CLASS` so PC games and apps never lag.

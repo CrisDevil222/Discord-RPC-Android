@@ -6,6 +6,7 @@ from typing import Optional
 
 import numpy as np
 
+from core.i18n import translate_playing_state
 from core.metadata_resolver import GameMetadata
 from detectors.base import BaseGameDetector, PresenceOutput
 
@@ -19,7 +20,7 @@ class GenericGameDetector(BaseGameDetector):
         meta: GameMetadata,
         device_tag: str = "",
     ) -> PresenceOutput:
-        state_text = f"Playing • {device_tag}" if device_tag else "Playing"
+        state_text = translate_playing_state(self.language, device_tag)
         return PresenceOutput(
             details=meta.name,
             state=state_text,

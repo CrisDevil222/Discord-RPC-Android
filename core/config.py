@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from core.i18n import normalize_language
+
 
 if getattr(sys, "frozen", False):
     BASE_DIR = Path(sys.executable).resolve().parent
@@ -42,6 +44,7 @@ def ensure_user_config_exists(config_path: Path | None = None) -> Path:
 
 
 DEFAULT_CLIENT_ID = "1454094403076358187"
+CONFIG_SCHEMA_VERSION = 2
 
 PERFORMANCE_PRESETS: dict[str, dict[str, Any]] = {
     "eco": {
@@ -132,8 +135,8 @@ class DisplayConfig:
     """Settings controlling Discord Rich Presence presentation."""
 
     status_display_type: str = "details"
-    show_device_info: bool = True
-    show_battery: bool = True
+    show_device_info: bool = False
+    show_battery: bool = False
     reset_timer_on_match: bool = False
     fallback_image: str = "default"
 
@@ -142,6 +145,7 @@ class DisplayConfig:
 class AppConfig:
     """Top-level runtime configuration."""
 
+    language: str = "en"
     client_id: str = DEFAULT_CLIENT_ID
     adb_path: str = ""
     connection_mode: str = "auto"
@@ -219,7 +223,17 @@ def load_config(config_path: Path | None = None) -> AppConfig:
         preset = "balanced"
     ocr_threads = max(1, min(4, int(perf_raw.get("ocr_threads", 2))))
 
+    config_version = int(raw.get("config_version", 1) or 1)
+    # Migrate v1 configs (which inherited show_device_info/show_battery=True defaults) to clean display
+    if config_version < CONFIG_SCHEMA_VERSION:
+        show_device_info = False
+        show_battery = False
+    else:
+        show_device_info = bool(display_raw.get("show_device_info", False))
+        show_battery = bool(display_raw.get("show_battery", False))
+
     return AppConfig(
+        language=normalize_language(raw.get("language", "en")),
         client_id=client_id,
         adb_path=str(raw.get("adb_path", "")).strip(),
         connection_mode=str(raw.get("connection_mode", "auto")).strip().lower(),
@@ -262,8 +276,8 @@ def load_config(config_path: Path | None = None) -> AppConfig:
         ),
         display=DisplayConfig(
             status_display_type=str(display_raw.get("status_display_type", "details")).lower(),
-            show_device_info=bool(display_raw.get("show_device_info", True)),
-            show_battery=bool(display_raw.get("show_battery", True)),
+            show_device_info=show_device_info,
+            show_battery=show_battery,
             reset_timer_on_match=bool(display_raw.get("reset_timer_on_match", False)),
             fallback_image=str(display_raw.get("fallback_image", "default")),
         ),
@@ -281,6 +295,8 @@ def save_config(config: AppConfig, config_path: Path | None = None) -> Path:
         if example.exists():
             existing = _load_json(example)
 
+    existing["config_version"] = CONFIG_SCHEMA_VERSION
+    existing["language"] = normalize_language(config.language)
     existing["client_id"] = config.client_id.strip() or DEFAULT_CLIENT_ID
     existing["adb_path"] = config.adb_path.strip()
     existing["connection_mode"] = config.connection_mode.strip().lower() or "auto"

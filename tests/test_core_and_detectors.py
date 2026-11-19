@@ -23,6 +23,7 @@ from core.adb_client import (
 )
 from core.app_icon import create_brand_icon_image, ensure_ico_file
 from core.config import (
+    CONFIG_SCHEMA_VERSION,
     DEFAULT_CLIENT_ID,
     AppConfig,
     GameRegistry,
@@ -31,6 +32,12 @@ from core.config import (
     load_config,
     resolve_resource_path,
     save_config,
+)
+from core.i18n import (
+    normalize_language,
+    preset_key_to_label,
+    preset_label_to_key,
+    tr,
 )
 from core.metadata_resolver import GameMetadata, MetadataResolver
 from core.screen_grabber import find_scrcpy_executable, is_valid_scrcpy_window_candidate, trim_black_letterbox
@@ -820,6 +827,104 @@ class SessionControllerTests(unittest.TestCase):
             self.assertEqual(info.latest_version, "2.5.0")
             self.assertEqual(info.asset_name, "Discord-RPC-Android.exe")
             self.assertEqual(info.auth_source, "gh-cli")
+
+    def test_bilingual_language_switching_garena_name_and_clean_display_migration(self) -> None:
+        # 1) games.json uses "Garena Liên Quân Mobile" with generic detector
+        registry = GameRegistry(Path(__file__).resolve().parent.parent / "games.json")
+        kgvn = registry.get("com.garena.game.kgvn")
+        self.assertIsNotNone(kgvn)
+        assert kgvn is not None
+        self.assertEqual(kgvn["name"], "Garena Liên Quân Mobile")
+        self.assertEqual(kgvn["detector"], "generic")
+
+        # 2) i18n helpers
+        self.assertEqual(normalize_language("Tiếng Việt"), "vi")
+        self.assertEqual(normalize_language("vi"), "vi")
+        self.assertEqual(normalize_language("English"), "en")
+        self.assertEqual(preset_key_to_label("eco", "vi"), "Siêu nhẹ CPU")
+        self.assertEqual(preset_label_to_key("Siêu nhẹ CPU"), "eco")
+        self.assertEqual(tr("en", "nav_overview"), "Overview")
+        self.assertEqual(tr("vi", "nav_overview"), "Tổng quan")
+
+        # 3) Generic detector outputs clean Playing / Đang chơi with no device/battery by default
+        lq_meta = GameMetadata(
+            package="com.garena.game.kgvn",
+            name="Garena Liên Quân Mobile",
+            is_game=True,
+            detector="generic",
+        )
+        self.assertEqual(create_detector(lq_meta, language="en").analyze(None, lq_meta).state, "Playing")
+        self.assertEqual(create_detector(lq_meta, language="vi").analyze(None, lq_meta).state, "Đang chơi")
+
+        # 4) PUBG Mobile detector outputs clean Vietnamese when language="vi"
+        fake_vision = MagicMock()
+        fake_vision.match_template.return_value = 0.0
+        pubg_meta = GameMetadata(package="com.vng.pubgmobile", name="PUBG Mobile VN", is_game=True, detector="pubg_mobile")
+        frame = np.zeros((576, 1280, 3), dtype=np.uint8)
+        det_vi = PubgMobileDetector(vision=fake_vision, profile_name="pubg_mobile", language="vi")
+        fake_vision.read_text.return_value = "BẮT ĐẦU"
+        fake_vision.read_lines.return_value = [
+            ("Tắt Lấp Đầy Đội | TPP 4", 0.90),
+            ("Cổ Điển - Xếp Hạng | Erangel", 0.92),
+        ]
+        out_lobby_vi = det_vi.analyze(frame, pubg_meta)
+        self.assertEqual(out_lobby_vi.state, "Ở sảnh • Cổ Điển - Erangel - Xếp Hạng • Squad • TPP")
+
+        fake_vision.read_text.side_effect = ["", "", "", "Số Người Chơi 88"]
+        fake_vision.read_boxes.side_effect = [
+            [("Sö ThiBäng Gid-Erangel- Xép Hang", 0.87, (0.2, 0.5, 0.98, 0.95))],
+            [("Kirito", 0.85, (0.1, 0.48, 0.45, 0.54)), ("DongDoi", 0.85, (0.1, 0.59, 0.45, 0.65))],
+        ]
+        out_match_vi = det_vi.analyze(frame, pubg_meta)
+        self.assertEqual(
+            out_match_vi.state,
+            "Trong trận • Cổ Điển - Erangel (Sử Thi Băng Giá) - Xếp Hạng • Squad 2/4 • TPP",
+        )
+        self.assertEqual(out_match_vi.large_text, "Erangel - Sử Thi Băng Giá")
+
+        # 5) Config defaults & v1 -> v2 migration hide device name & battery by default
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            v1_cfg_file = tmp_path / "v1_config.json"
+            v1_cfg_file.write_text(
+                json.dumps({"display": {"show_device_info": True, "show_battery": True}}),
+                encoding="utf-8",
+            )
+            migrated = load_config(v1_cfg_file)
+            self.assertEqual(migrated.language, "en")
+            self.assertFalse(migrated.display.show_device_info)
+            self.assertFalse(migrated.display.show_battery)
+
+            # Session tick with migrated config omits device model & battery from Discord status
+            adb = MagicMock()
+            adb.get_installed_game_packages.return_value = {"com.garena.game.kgvn"}
+            adb.get_device_snapshot.return_value = DeviceSnapshot(
+                "dev1", True, "com.garena.game.kgvn", "Main", 42, "V2426A"
+            )
+            presence = MagicMock()
+            games_file = tmp_path / "games.json"
+            games_file.write_text(
+                json.dumps({"com.garena.game.kgvn": {"name": "Garena Liên Quân Mobile", "detector": "generic"}}),
+                encoding="utf-8",
+            )
+            resolver = MetadataResolver(GameRegistry(games_file), auto_detect_games=False, cache_dir=tmp_path)
+            ctrl = RpcSessionController(migrated, adb, resolver, presence, vision=None, logger=lambda _: None)
+            ctrl.tick(now=10.0)
+            kwargs = presence.update.call_args.kwargs
+            self.assertEqual(kwargs["details"], "Garena Liên Quân Mobile")
+            self.assertEqual(kwargs["state"], "Playing")
+            self.assertEqual(kwargs["small_text"], "")
+
+            # Saving explicit v2 preferences (including language="vi") persists properly
+            migrated.language = "vi"
+            migrated.display.show_device_info = True
+            save_config(migrated, v1_cfg_file)
+            raw_saved = json.loads(v1_cfg_file.read_text(encoding="utf-8"))
+            self.assertEqual(raw_saved["config_version"], CONFIG_SCHEMA_VERSION)
+            reloaded = load_config(v1_cfg_file)
+            self.assertEqual(reloaded.language, "vi")
+            self.assertTrue(reloaded.display.show_device_info)
+            self.assertFalse(reloaded.display.show_battery)
 
 
 if __name__ == "__main__":

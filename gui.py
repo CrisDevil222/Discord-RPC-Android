@@ -1,4 +1,4 @@
-"""Modern Discord-themed English Desktop GUI with System Tray, Auto-Updater, and Low-CPU idle mode."""
+"""Modern Discord-themed Bilingual (EN / VI) Desktop GUI with System Tray, Auto-Updater, and Low-CPU idle mode."""
 
 from __future__ import annotations
 
@@ -28,6 +28,16 @@ from core.config import (
     apply_performance_preset,
     load_config,
     save_config,
+)
+from core.i18n import (
+    LANGUAGE_LABELS,
+    language_to_label,
+    normalize_language,
+    preset_key_to_label,
+    preset_label_to_key,
+    preset_labels_for_language,
+    tr,
+    translate_playing_state,
 )
 from core.updater import UpdateInfo, check_for_updates, download_update_asset, launch_self_update_helper
 from core.version import APP_NAME, APP_VERSION, EXE_ASSET_NAME, GITHUB_REPO
@@ -61,13 +71,6 @@ RED_HOVER = "#B1272B"
 TEXT_PRIMARY = "#F2F3F5"
 TEXT_MUTED = "#B5BAC1"
 TEXT_SUBTLE = "#949BA4"
-
-_PRESET_KEY_TO_LABEL = {
-    "eco": "Eco CPU",
-    "balanced": "Balanced",
-    "fast": "Fast",
-}
-_PRESET_LABEL_TO_KEY = {v: k for k, v in _PRESET_KEY_TO_LABEL.items()}
 
 ctk.set_appearance_mode("dark")
 
@@ -108,6 +111,7 @@ class DiscordRpcApp(ctk.CTk):
         super().__init__(fg_color=BG_MAIN)
         self.config_path = config_path
         self.config_obj: AppConfig = load_config(config_path)
+        self._lang: str = normalize_language(self.config_obj.language)
         set_process_low_priority(self.config_obj.performance.low_priority_process)
 
         self.title(f"{APP_NAME} v{APP_VERSION}")
@@ -140,6 +144,7 @@ class DiscordRpcApp(ctk.CTk):
         self._active_tab = "overview"
         self._latest_update_info: Optional[UpdateInfo] = None
         self._updating_now = False
+        self._cached_games_rows: list[dict[str, Any]] = []
 
         self._brand_ctk = ctk.CTkImage(
             light_image=create_brand_icon_image(128),
@@ -170,6 +175,9 @@ class DiscordRpcApp(ctk.CTk):
 
         if start_minimized:
             self.after(80, self._hide_to_tray)
+
+    def _t(self, key: str, **kwargs: Any) -> str:
+        return tr(self._lang, key, **kwargs)
 
     def _center_window(self, w: int, h: int) -> None:
         sw = self.winfo_screenwidth()
@@ -226,11 +234,11 @@ class DiscordRpcApp(ctk.CTk):
         # Navigation Buttons
         self._nav_buttons: dict[str, ctk.CTkButton] = {}
         nav_items = [
-            ("overview", "Overview"),
-            ("games", "Games"),
-            ("settings", "Settings"),
-            ("updates", "Updates & App"),
-            ("logs", "Logs"),
+            ("overview", self._t("nav_overview")),
+            ("games", self._t("nav_games")),
+            ("settings", self._t("nav_settings")),
+            ("updates", self._t("nav_updates")),
+            ("logs", self._t("nav_logs")),
         ]
         for idx, (key, label) in enumerate(nav_items, start=1):
             btn = ctk.CTkButton(
@@ -245,6 +253,32 @@ class DiscordRpcApp(ctk.CTk):
             btn.grid(row=idx, column=0, sticky="ew", padx=14, pady=3)
             self._nav_buttons[key] = btn
 
+        # Quick Language Switcher (EN / VI)
+        lang_wrap = ctk.CTkFrame(self.sidebar, fg_color="transparent")
+        lang_wrap.grid(row=7, column=0, sticky="ew", padx=14, pady=(4, 6))
+        ctk.CTkLabel(
+            lang_wrap,
+            text=self._t("lang_label"),
+            font=ctk.CTkFont("Segoe UI", 10, "bold"),
+            text_color=TEXT_SUBTLE,
+            anchor="w",
+        ).pack(fill="x", padx=2, pady=(0, 4))
+        self._sb_lang_seg = ctk.CTkSegmentedButton(
+            lang_wrap,
+            values=list(LANGUAGE_LABELS.values()),
+            height=30,
+            corner_radius=8,
+            fg_color=BG_CARD,
+            selected_color=BLURPLE,
+            selected_hover_color=BLURPLE_HOVER,
+            unselected_color=BG_CARD,
+            unselected_hover_color=BG_CARD_ALT,
+            font=ctk.CTkFont("Segoe UI", 11, "bold"),
+            command=self._on_sidebar_language_clicked,
+        )
+        self._sb_lang_seg.set(language_to_label(self._lang))
+        self._sb_lang_seg.pack(fill="x")
+
         # Bottom Status Summary + CTA Controls
         status_card = ctk.CTkFrame(
             self.sidebar,
@@ -253,11 +287,11 @@ class DiscordRpcApp(ctk.CTk):
             border_width=1,
             border_color=BORDER,
         )
-        status_card.grid(row=7, column=0, sticky="ew", padx=14, pady=(8, 10))
+        status_card.grid(row=8, column=0, sticky="ew", padx=14, pady=(4, 10))
 
         self._sb_adb_label = ctk.CTkLabel(
             status_card,
-            text="● Phone: Disconnected",
+            text=self._t("sb_phone_disconnected"),
             font=ctk.CTkFont("Segoe UI", 12, "bold"),
             text_color=TEXT_MUTED,
             anchor="w",
@@ -266,7 +300,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._sb_battery_label = ctk.CTkLabel(
             status_card,
-            text="Waiting for USB or Wi-Fi ADB",
+            text=self._t("sb_waiting_adb"),
             font=ctk.CTkFont("Segoe UI", 11),
             text_color=TEXT_SUBTLE,
             anchor="w",
@@ -277,7 +311,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._sb_discord_label = ctk.CTkLabel(
             status_card,
-            text="● Discord: Waiting",
+            text=self._t("sb_discord_waiting"),
             font=ctk.CTkFont("Segoe UI", 12, "bold"),
             text_color=TEXT_MUTED,
             anchor="w",
@@ -286,7 +320,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._toggle_btn = ctk.CTkButton(
             self.sidebar,
-            text="Start RPC",
+            text=self._t("btn_start_rpc"),
             height=42,
             corner_radius=10,
             fg_color=GREEN,
@@ -294,15 +328,15 @@ class DiscordRpcApp(ctk.CTk):
             font=ctk.CTkFont("Segoe UI", 13, "bold"),
             command=self.toggle_rpc,
         )
-        self._toggle_btn.grid(row=8, column=0, sticky="ew", padx=14, pady=(0, 8))
+        self._toggle_btn.grid(row=9, column=0, sticky="ew", padx=14, pady=(0, 8))
 
         bottom_actions = ctk.CTkFrame(self.sidebar, fg_color="transparent")
-        bottom_actions.grid(row=9, column=0, sticky="ew", padx=14, pady=(0, 16))
+        bottom_actions.grid(row=10, column=0, sticky="ew", padx=14, pady=(0, 16))
         bottom_actions.grid_columnconfigure((0, 1), weight=1)
 
         ctk.CTkButton(
             bottom_actions,
-            text="Open scrcpy",
+            text=self._t("btn_open_scrcpy"),
             height=32,
             corner_radius=8,
             fg_color=BG_CARD_ALT,
@@ -313,7 +347,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkButton(
             bottom_actions,
-            text="Hide to Tray",
+            text=self._t("btn_hide_tray"),
             height=32,
             corner_radius=8,
             fg_color=BG_CARD_ALT,
@@ -335,7 +369,7 @@ class DiscordRpcApp(ctk.CTk):
             "updates": self._build_updates_page(self.content),
             "logs": self._build_logs_page(self.content),
         }
-        self._switch_tab("overview")
+        self._switch_tab(self._active_tab)
 
     def _switch_tab(self, key: str) -> None:
         self._active_tab = key
@@ -351,6 +385,65 @@ class DiscordRpcApp(ctk.CTk):
             else:
                 btn.configure(fg_color="transparent", hover_color=BG_CARD, text_color=TEXT_MUTED)
 
+    def _on_sidebar_language_clicked(self, chosen_label: str) -> None:
+        new_lang = normalize_language(chosen_label)
+        if new_lang == self._lang:
+            return
+        self.after(10, lambda nl=new_lang: self._apply_language_change(nl, save_and_restart=True))
+
+    def _apply_language_change(self, new_lang: str, save_and_restart: bool = True) -> None:
+        norm = normalize_language(new_lang)
+        self._lang = norm
+        self.config_obj.language = norm
+        if save_and_restart:
+            save_config(self.config_obj, self.config_path)
+
+        prev_tab = self._active_tab
+        prev_search = ""
+        try:
+            prev_search = self._game_search_entry.get()
+        except Exception:
+            pass
+
+        self.sidebar.destroy()
+        self.content.destroy()
+        self._label_cache.clear()
+        self._current_icon_url = ""
+
+        self._build_layout()
+        self._load_settings_into_form()
+        self._refresh_install_status_ui()
+        self._sync_running_state_ui()
+        self._switch_tab(prev_tab)
+
+        if prev_search:
+            self._game_search_entry.insert(0, prev_search)
+        self._render_games_cards()
+
+        self._set_textbox_text(self._log_box, "\n".join(self._log_lines))
+        self._set_textbox_text(self._recent_box, "\n".join(self._recent_lines))
+
+        if self._latest_state:
+            self._apply_live_state(self._latest_state)
+        self._update_preview_timer_once()
+
+        if self._latest_update_info is not None:
+            self._handle_update_checked(self._latest_update_info, silent_if_latest=True)
+
+        self._refresh_tray_menu()
+
+        if save_and_restart:
+            self._emit_log(f"[Language] Switched display language to {language_to_label(norm)}")
+            self._restart_if_running()
+
+    def _sync_running_state_ui(self) -> None:
+        if self._running:
+            self._toggle_btn.configure(text=self._t("btn_stop_rpc"), fg_color=RED, hover_color=RED_HOVER)
+            self._ov_badge.configure(text=self._t("badge_running"), fg_color="#1B3A29", text_color=GREEN)
+        else:
+            self._toggle_btn.configure(text=self._t("btn_start_rpc"), fg_color=GREEN, hover_color=GREEN_HOVER)
+            self._ov_badge.configure(text=self._t("badge_stopped"), fg_color=BG_CARD_ALT, text_color=TEXT_MUTED)
+
     # ------------------------------------------------------------ Overview Tab
     def _build_overview_page(self, parent: ctk.CTkFrame) -> ctk.CTkFrame:
         page = ctk.CTkFrame(parent, fg_color="transparent")
@@ -361,14 +454,14 @@ class DiscordRpcApp(ctk.CTk):
         header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
         ctk.CTkLabel(
             header,
-            text="Live Status",
+            text=self._t("ov_title"),
             font=ctk.CTkFont("Segoe UI", 22, "bold"),
             text_color=TEXT_PRIMARY,
         ).pack(side="left")
 
         self._ov_badge = ctk.CTkLabel(
             header,
-            text="  STOPPED  ",
+            text=self._t("badge_stopped"),
             corner_radius=8,
             fg_color=BG_CARD_ALT,
             text_color=TEXT_MUTED,
@@ -396,7 +489,7 @@ class DiscordRpcApp(ctk.CTk):
         self._update_banner_lbl.grid(row=0, column=0, sticky="ew", padx=14, pady=9)
         ctk.CTkButton(
             self._update_banner,
-            text="View & Update",
+            text=self._t("btn_view_update"),
             width=126,
             height=28,
             corner_radius=8,
@@ -419,7 +512,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkLabel(
             rpc_card,
-            text="DISCORD RICH PRESENCE PREVIEW",
+            text=self._t("rpc_preview_header"),
             font=ctk.CTkFont("Segoe UI", 11, "bold"),
             text_color=TEXT_SUBTLE,
             anchor="w",
@@ -430,7 +523,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._preview_title = ctk.CTkLabel(
             rpc_card,
-            text="Waiting for a game on your Android phone...",
+            text=self._t("rpc_waiting_title"),
             font=ctk.CTkFont("Segoe UI", 17, "bold"),
             text_color=TEXT_PRIMARY,
             anchor="w",
@@ -439,7 +532,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._preview_state = ctk.CTkLabel(
             rpc_card,
-            text="Deep match/map/squad Vision for PUBG Mobile • Simple 'Playing' status for all other games",
+            text=self._t("rpc_waiting_state"),
             font=ctk.CTkFont("Segoe UI", 13),
             text_color=TEXT_MUTED,
             anchor="w",
@@ -450,21 +543,22 @@ class DiscordRpcApp(ctk.CTk):
 
         self._preview_timer = ctk.CTkLabel(
             rpc_card,
-            text="●  00:00 elapsed",
+            text=self._t("rpc_elapsed", elapsed="00:00"),
             font=ctk.CTkFont("Segoe UI", 12, "bold"),
             text_color=GREEN,
             anchor="w",
         )
-        self._preview_timer.grid(row=3, column=1, sticky="ew", padx=(0, 18), pady=(2, 2))
+        self._preview_timer.grid(row=3, column=1, sticky="ew", padx=(0, 18), pady=(2, 14))
 
         self._preview_device = ctk.CTkLabel(
             rpc_card,
-            text="Device: not connected",
+            text="",
             font=ctk.CTkFont("Segoe UI", 11),
             text_color=TEXT_SUBTLE,
             anchor="w",
         )
         self._preview_device.grid(row=4, column=1, sticky="ew", padx=(0, 18), pady=(0, 16))
+        self._sync_preview_device_visibility()
 
         # Telemetry 3-Column Row
         metrics = ctk.CTkFrame(page, fg_color="transparent")
@@ -472,13 +566,25 @@ class DiscordRpcApp(ctk.CTk):
         metrics.grid_columnconfigure((0, 1, 2), weight=1)
 
         self._m_adb_val, self._m_adb_sub = self._make_metric_card(
-            metrics, 0, "ADB CONNECTION", "Disconnected", "Waiting for device..."
+            metrics,
+            0,
+            self._t("metric_adb_title"),
+            self._t("metric_adb_disconnected"),
+            self._t("metric_adb_waiting"),
         )
         self._m_vis_val, self._m_vis_sub = self._make_metric_card(
-            metrics, 1, "PERFORMANCE & OCR", "Balanced", "2 threads • Low priority"
+            metrics,
+            1,
+            self._t("metric_perf_title"),
+            preset_key_to_label(self.config_obj.performance.preset, self._lang),
+            self._t("metric_perf_default_sub", threads=self.config_obj.performance.ocr_threads),
         )
         self._m_app_val, self._m_app_sub = self._make_metric_card(
-            metrics, 2, "ACTIVE APP", "None", "Not detected"
+            metrics,
+            2,
+            self._t("metric_app_title"),
+            self._t("metric_app_none"),
+            self._t("metric_app_not_detected"),
         )
 
         # Quick Toggles + CPU Preset Bar
@@ -490,46 +596,46 @@ class DiscordRpcApp(ctk.CTk):
         self._quick_hidden_var = ctk.BooleanVar(value=self.config_obj.vision.scrcpy.hidden)
         self._quick_reset_var = ctk.BooleanVar(value=self.config_obj.display.reset_timer_on_match)
         self._quick_preset_var = ctk.StringVar(
-            value=_PRESET_KEY_TO_LABEL.get(self.config_obj.performance.preset, "Balanced")
+            value=preset_key_to_label(self.config_obj.performance.preset, self._lang)
         )
 
         ctk.CTkSwitch(
             toggles,
-            text="PUBG Vision OCR",
+            text=self._t("quick_vision"),
             variable=self._quick_vision_var,
             progress_color=BLURPLE,
             command=self._apply_quick_toggles,
-        ).grid(row=0, column=0, padx=14, pady=12, sticky="w")
+        ).grid(row=0, column=0, padx=12, pady=12, sticky="w")
 
         ctk.CTkSwitch(
             toggles,
-            text="Hidden scrcpy",
+            text=self._t("quick_hidden_scrcpy"),
             variable=self._quick_hidden_var,
             progress_color=BLURPLE,
             command=self._apply_quick_toggles,
-        ).grid(row=0, column=1, padx=14, pady=12, sticky="w")
+        ).grid(row=0, column=1, padx=10, pady=12, sticky="w")
 
         ctk.CTkSwitch(
             toggles,
-            text="Reset match timer",
+            text=self._t("quick_reset_timer"),
             variable=self._quick_reset_var,
             progress_color=BLURPLE,
             command=self._apply_quick_toggles,
-        ).grid(row=0, column=2, padx=14, pady=12, sticky="w")
+        ).grid(row=0, column=2, padx=10, pady=12, sticky="w")
 
         preset_wrap = ctk.CTkFrame(toggles, fg_color="transparent")
         preset_wrap.grid(row=0, column=3, padx=12, pady=8, sticky="e")
         ctk.CTkLabel(
             preset_wrap,
-            text="CPU:",
+            text=self._t("quick_cpu"),
             font=ctk.CTkFont("Segoe UI", 11, "bold"),
             text_color=TEXT_SUBTLE,
         ).pack(side="left", padx=(0, 6))
         ctk.CTkOptionMenu(
             preset_wrap,
-            values=list(_PRESET_KEY_TO_LABEL.values()),
+            values=preset_labels_for_language(self._lang),
             variable=self._quick_preset_var,
-            width=120,
+            width=128,
             height=28,
             fg_color=BG_CARD_ALT,
             button_color=BLURPLE,
@@ -544,7 +650,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkLabel(
             recent_card,
-            text="RECENT ACTIVITY",
+            text=self._t("recent_activity"),
             font=ctk.CTkFont("Segoe UI", 11, "bold"),
             text_color=TEXT_SUBTLE,
             anchor="w",
@@ -562,6 +668,15 @@ class DiscordRpcApp(ctk.CTk):
         self._recent_box.grid(row=1, column=0, sticky="nsew", padx=12, pady=(0, 12))
         self._recent_box.configure(state="disabled")
         return page
+
+    def _sync_preview_device_visibility(self) -> None:
+        show_meta = self.config_obj.display.show_device_info or self.config_obj.display.show_battery
+        if show_meta:
+            self._preview_timer.grid_configure(pady=(2, 2))
+            self._preview_device.grid()
+        else:
+            self._preview_device.grid_remove()
+            self._preview_timer.grid_configure(pady=(4, 16))
 
     def _make_metric_card(
         self,
@@ -611,14 +726,14 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkLabel(
             top,
-            text="Detected & Supported Games",
+            text=self._t("games_title"),
             font=ctk.CTkFont("Segoe UI", 20, "bold"),
             text_color=TEXT_PRIMARY,
         ).grid(row=0, column=0, sticky="w")
 
         ctk.CTkButton(
             top,
-            text="Rescan Device",
+            text=self._t("btn_rescan"),
             height=34,
             corner_radius=8,
             fg_color=BLURPLE,
@@ -629,7 +744,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._game_search_entry = ctk.CTkEntry(
             top,
-            placeholder_text="Search by game name or package (e.g., pubg, valor, codm...)",
+            placeholder_text=self._t("games_search_ph"),
             height=36,
             fg_color=BG_CARD,
             border_color=BORDER,
@@ -646,7 +761,6 @@ class DiscordRpcApp(ctk.CTk):
         )
         self._games_scroll.grid(row=1, column=0, sticky="nsew")
         self._games_scroll.grid_columnconfigure(0, weight=1)
-        self._cached_games_rows: list[dict[str, str]] = []
         return page
 
     # ------------------------------------------------------------ Settings Tab
@@ -659,7 +773,7 @@ class DiscordRpcApp(ctk.CTk):
         header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
         ctk.CTkLabel(
             header,
-            text="Settings (config.json)",
+            text=self._t("settings_title"),
             font=ctk.CTkFont("Segoe UI", 20, "bold"),
             text_color=TEXT_PRIMARY,
         ).pack(side="left")
@@ -677,7 +791,7 @@ class DiscordRpcApp(ctk.CTk):
         scroll.grid_columnconfigure(0, weight=1)
 
         # Card 1: Performance & CPU Saver
-        c_perf = self._make_section_card(scroll, 0, "Performance & CPU Optimization")
+        c_perf = self._make_section_card(scroll, 0, self._t("sec_perf"))
         self._s_perf_preset = ctk.StringVar()
         self._s_ocr_threads = ctk.StringVar()
         self._s_low_priority = ctk.BooleanVar()
@@ -687,10 +801,10 @@ class DiscordRpcApp(ctk.CTk):
         self._add_option_row(
             c_perf,
             1,
-            "CPU Preset",
+            self._t("lbl_cpu_preset"),
             ctk.CTkOptionMenu(
                 c_perf,
-                values=list(_PRESET_KEY_TO_LABEL.values()),
+                values=preset_labels_for_language(self._lang),
                 variable=self._s_perf_preset,
                 fg_color=BG_CARD_ALT,
                 button_color=BLURPLE,
@@ -700,7 +814,7 @@ class DiscordRpcApp(ctk.CTk):
         self._add_option_row(
             c_perf,
             2,
-            "OCR CPU Threads (lower = less lag)",
+            self._t("lbl_ocr_threads"),
             ctk.CTkOptionMenu(
                 c_perf,
                 values=["1", "2", "3", "4"],
@@ -709,24 +823,37 @@ class DiscordRpcApp(ctk.CTk):
                 button_color=BLURPLE,
             ),
         )
-        self._add_switch_row(c_perf, 3, "Run at Below-Normal priority (keeps PC smooth)", self._s_low_priority)
-        self._add_entry_row(c_perf, 4, "Settled in-match OCR interval (seconds)", self._s_in_match_interval)
-        self._add_entry_row(c_perf, 5, "Idle / screen-off ADB interval (seconds)", self._s_idle_interval)
+        self._add_switch_row(c_perf, 3, self._t("lbl_low_priority"), self._s_low_priority)
+        self._add_entry_row(c_perf, 4, self._t("lbl_in_match_interval"), self._s_in_match_interval)
+        self._add_entry_row(c_perf, 5, self._t("lbl_idle_interval"), self._s_idle_interval)
 
-        # Card 2: App & Windows Behavior
-        c_app = self._make_section_card(scroll, 1, "Application & Windows Startup")
+        # Card 2: App, Language & Windows Behavior
+        c_app = self._make_section_card(scroll, 1, self._t("sec_app"))
+        self._s_language = ctk.StringVar()
         self._s_start_windows = ctk.BooleanVar()
         self._s_start_minimized = ctk.BooleanVar()
         self._s_check_updates = ctk.BooleanVar()
         self._s_auto_start = ctk.BooleanVar()
 
-        self._add_switch_row(c_app, 1, "Launch automatically with Windows", self._s_start_windows)
-        self._add_switch_row(c_app, 2, "Start minimized to System Tray", self._s_start_minimized)
-        self._add_switch_row(c_app, 3, "Auto-check for updates on launch", self._s_check_updates)
-        self._add_switch_row(c_app, 4, "Auto-start RPC when app opens", self._s_auto_start)
+        self._add_option_row(
+            c_app,
+            1,
+            self._t("lbl_language"),
+            ctk.CTkOptionMenu(
+                c_app,
+                values=list(LANGUAGE_LABELS.values()),
+                variable=self._s_language,
+                fg_color=BG_CARD_ALT,
+                button_color=BLURPLE,
+            ),
+        )
+        self._add_switch_row(c_app, 2, self._t("lbl_start_windows"), self._s_start_windows)
+        self._add_switch_row(c_app, 3, self._t("lbl_start_minimized"), self._s_start_minimized)
+        self._add_switch_row(c_app, 4, self._t("lbl_check_updates"), self._s_check_updates)
+        self._add_switch_row(c_app, 5, self._t("lbl_auto_start"), self._s_auto_start)
 
         # Card 3: ADB & Wi-Fi
-        c1 = self._make_section_card(scroll, 2, "Android Connection (ADB / Wi-Fi)")
+        c1 = self._make_section_card(scroll, 2, self._t("sec_adb"))
         self._s_conn_mode = ctk.StringVar()
         self._s_phone_ip = ctk.StringVar()
         self._s_phone_port = ctk.StringVar()
@@ -738,7 +865,7 @@ class DiscordRpcApp(ctk.CTk):
         self._add_option_row(
             c1,
             1,
-            "Connection Mode",
+            self._t("lbl_conn_mode"),
             ctk.CTkOptionMenu(
                 c1,
                 values=["auto", "wifi", "usb"],
@@ -747,15 +874,15 @@ class DiscordRpcApp(ctk.CTk):
                 button_color=BLURPLE,
             ),
         )
-        self._add_entry_row(c1, 2, "Fallback Phone IP", self._s_phone_ip)
-        self._add_entry_row(c1, 3, "Wi-Fi ADB Port", self._s_phone_port)
-        self._add_browse_row(c1, 4, "adb.exe Path", self._s_adb_path, [("ADB executable", "adb.exe"), ("All", "*.*")])
-        self._add_entry_row(c1, 5, "Active ADB polling interval (seconds)", self._s_check_interval)
-        self._add_entry_row(c1, 6, "App-switch grace period (seconds)", self._s_grace_sec)
-        self._add_switch_row(c1, 7, "Auto-detect new games via Play Store", self._s_auto_detect)
+        self._add_entry_row(c1, 2, self._t("lbl_phone_ip"), self._s_phone_ip)
+        self._add_entry_row(c1, 3, self._t("lbl_phone_port"), self._s_phone_port)
+        self._add_browse_row(c1, 4, self._t("lbl_adb_path"), self._s_adb_path, [("ADB executable", "adb.exe"), ("All", "*.*")])
+        self._add_entry_row(c1, 5, self._t("lbl_check_interval"), self._s_check_interval)
+        self._add_entry_row(c1, 6, self._t("lbl_grace_sec"), self._s_grace_sec)
+        self._add_switch_row(c1, 7, self._t("lbl_auto_detect"), self._s_auto_detect)
 
         # Card 4: Vision & scrcpy
-        c2 = self._make_section_card(scroll, 3, "PUBG Mobile Vision OCR & scrcpy")
+        c2 = self._make_section_card(scroll, 3, self._t("sec_vision"))
         self._s_vis_enabled = ctk.BooleanVar()
         self._s_vis_interval = ctk.StringVar()
         self._s_scrcpy_mode = ctk.StringVar()
@@ -765,12 +892,12 @@ class DiscordRpcApp(ctk.CTk):
         self._s_scrcpy_size = ctk.StringVar()
         self._s_scrcpy_path = ctk.StringVar()
 
-        self._add_switch_row(c2, 1, "Enable PUBG Mobile deep Vision OCR", self._s_vis_enabled)
-        self._add_entry_row(c2, 2, "Lobby / transition OCR interval (seconds)", self._s_vis_interval)
+        self._add_switch_row(c2, 1, self._t("lbl_vis_enabled"), self._s_vis_enabled)
+        self._add_entry_row(c2, 2, self._t("lbl_vis_interval"), self._s_vis_interval)
         self._add_option_row(
             c2,
             3,
-            "Frame Capture Source",
+            self._t("lbl_capture_source"),
             ctk.CTkOptionMenu(
                 c2,
                 values=["auto", "scrcpy", "adb"],
@@ -779,12 +906,12 @@ class DiscordRpcApp(ctk.CTk):
                 button_color=BLURPLE,
             ),
         )
-        self._add_switch_row(c2, 4, "Auto-launch scrcpy when PUBG Mobile opens", self._s_scrcpy_auto)
-        self._add_switch_row(c2, 5, "Run scrcpy hidden off-screen (no window)", self._s_scrcpy_hidden)
+        self._add_switch_row(c2, 4, self._t("lbl_scrcpy_auto"), self._s_scrcpy_auto)
+        self._add_switch_row(c2, 5, self._t("lbl_scrcpy_hidden"), self._s_scrcpy_hidden)
         self._add_option_row(
             c2,
             6,
-            "Hidden scrcpy FPS (1 FPS uses lowest CPU)",
+            self._t("lbl_scrcpy_fps"),
             ctk.CTkOptionMenu(
                 c2,
                 values=["1", "2", "5"],
@@ -796,7 +923,7 @@ class DiscordRpcApp(ctk.CTk):
         self._add_option_row(
             c2,
             7,
-            "Hidden scrcpy Resolution",
+            self._t("lbl_scrcpy_size"),
             ctk.CTkOptionMenu(
                 c2,
                 values=["800", "960", "1024"],
@@ -806,22 +933,22 @@ class DiscordRpcApp(ctk.CTk):
             ),
         )
         self._add_browse_row(
-            c2, 8, "scrcpy.exe Path", self._s_scrcpy_path, [("scrcpy executable", "scrcpy.exe"), ("All", "*.*")]
+            c2, 8, self._t("lbl_scrcpy_path"), self._s_scrcpy_path, [("scrcpy executable", "scrcpy.exe"), ("All", "*.*")]
         )
 
         # Card 5: Discord Display
-        c3 = self._make_section_card(scroll, 4, "Discord Rich Presence Display")
+        c3 = self._make_section_card(scroll, 4, self._t("sec_display"))
         self._s_client_id = ctk.StringVar()
         self._s_display_type = ctk.StringVar()
         self._s_show_dev = ctk.BooleanVar()
         self._s_show_bat = ctk.BooleanVar()
         self._s_reset_match = ctk.BooleanVar()
 
-        self._add_entry_row(c3, 1, "Discord Client ID", self._s_client_id)
+        self._add_entry_row(c3, 1, self._t("lbl_client_id"), self._s_client_id)
         self._add_option_row(
             c3,
             2,
-            "Discord Status Display Line",
+            self._t("lbl_display_type"),
             ctk.CTkOptionMenu(
                 c3,
                 values=["details", "name", "state"],
@@ -830,15 +957,15 @@ class DiscordRpcApp(ctk.CTk):
                 button_color=BLURPLE,
             ),
         )
-        self._add_switch_row(c3, 3, "Show device model", self._s_show_dev)
-        self._add_switch_row(c3, 4, "Show battery percentage", self._s_show_bat)
-        self._add_switch_row(c3, 5, "Reset elapsed timer when a new match starts", self._s_reset_match)
+        self._add_switch_row(c3, 3, self._t("lbl_show_dev"), self._s_show_dev)
+        self._add_switch_row(c3, 4, self._t("lbl_show_bat"), self._s_show_bat)
+        self._add_switch_row(c3, 5, self._t("lbl_reset_match"), self._s_reset_match)
 
         footer = ctk.CTkFrame(page, fg_color="transparent")
         footer.grid(row=2, column=0, sticky="ew", pady=(12, 0))
         ctk.CTkButton(
             footer,
-            text="Reset Defaults",
+            text=self._t("btn_reset_defaults"),
             height=40,
             corner_radius=10,
             fg_color=BG_CARD_ALT,
@@ -848,7 +975,7 @@ class DiscordRpcApp(ctk.CTk):
         ).pack(side="left")
         ctk.CTkButton(
             footer,
-            text="Save & Apply",
+            text=self._t("btn_save_apply"),
             height=40,
             corner_radius=10,
             fg_color=BLURPLE,
@@ -868,7 +995,7 @@ class DiscordRpcApp(ctk.CTk):
         header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
         ctk.CTkLabel(
             header,
-            text="Updates & Windows App",
+            text=self._t("upd_title"),
             font=ctk.CTkFont("Segoe UI", 20, "bold"),
             text_color=TEXT_PRIMARY,
         ).pack(side="left")
@@ -888,12 +1015,12 @@ class DiscordRpcApp(ctk.CTk):
         scroll.grid_columnconfigure(0, weight=1)
 
         # Card 1: Auto Update
-        u_card = self._make_section_card(scroll, 0, "Auto-Update (GitHub Releases)")
+        u_card = self._make_section_card(scroll, 0, self._t("sec_auto_update"))
         u_card.grid_columnconfigure(0, weight=1)
 
         self._upd_status_lbl = ctk.CTkLabel(
             u_card,
-            text=f"Current version: v{APP_VERSION} • Repository: {GITHUB_REPO}",
+            text=self._t("upd_current_repo", version=APP_VERSION, repo=GITHUB_REPO),
             font=ctk.CTkFont("Segoe UI", 13),
             text_color=TEXT_MUTED,
             anchor="w",
@@ -911,7 +1038,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._btn_check_upd = ctk.CTkButton(
             upd_btns,
-            text="Check for Updates",
+            text=self._t("btn_check_updates"),
             height=36,
             corner_radius=8,
             fg_color=BLURPLE,
@@ -923,7 +1050,7 @@ class DiscordRpcApp(ctk.CTk):
 
         self._btn_apply_upd = ctk.CTkButton(
             upd_btns,
-            text="Download & Install Update",
+            text=self._t("btn_download_install"),
             height=36,
             corner_radius=8,
             fg_color=GREEN,
@@ -936,7 +1063,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkButton(
             upd_btns,
-            text="Open Releases Page",
+            text=self._t("btn_open_releases"),
             height=36,
             corner_radius=8,
             fg_color=BG_CARD_ALT,
@@ -959,7 +1086,7 @@ class DiscordRpcApp(ctk.CTk):
             border_width=0,
         )
         self._upd_notes_box.grid(row=4, column=0, columnspan=3, sticky="ew", padx=16, pady=(0, 10))
-        self._upd_notes_box.insert("1.0", "Click 'Check for Updates' to view the latest release notes from GitHub.")
+        self._upd_notes_box.insert("1.0", self._t("upd_notes_placeholder"))
         self._upd_notes_box.configure(state="disabled")
 
         tok_row = ctk.CTkFrame(u_card, fg_color="transparent")
@@ -967,7 +1094,7 @@ class DiscordRpcApp(ctk.CTk):
         tok_row.grid_columnconfigure(1, weight=1)
         ctk.CTkLabel(
             tok_row,
-            text="GitHub Token (optional, for private repo if gh CLI is not signed in):",
+            text=self._t("lbl_github_token"),
             font=ctk.CTkFont("Segoe UI", 11),
             text_color=TEXT_SUBTLE,
             anchor="w",
@@ -982,7 +1109,7 @@ class DiscordRpcApp(ctk.CTk):
         ).grid(row=1, column=0, columnspan=2, sticky="ew", padx=(0, 8))
         ctk.CTkButton(
             tok_row,
-            text="Save Token",
+            text=self._t("btn_save_token"),
             width=96,
             fg_color=BG_CARD_ALT,
             hover_color=BORDER,
@@ -990,7 +1117,7 @@ class DiscordRpcApp(ctk.CTk):
         ).grid(row=1, column=2)
 
         # Card 2: Windows Installation & Shortcuts
-        w_card = self._make_section_card(scroll, 1, "Install to Windows (Start Menu, Desktop & Installed Apps)")
+        w_card = self._make_section_card(scroll, 1, self._t("sec_windows_install"))
         w_card.grid_columnconfigure(0, weight=1)
 
         self._install_status_lbl = ctk.CTkLabel(
@@ -1009,7 +1136,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkButton(
             w_btns,
-            text="Install to Windows",
+            text=self._t("btn_install_win"),
             height=36,
             corner_radius=8,
             fg_color=BLURPLE,
@@ -1020,7 +1147,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkButton(
             w_btns,
-            text="Create Desktop Shortcut",
+            text=self._t("btn_desktop_shortcut"),
             height=36,
             corner_radius=8,
             fg_color=BG_CARD_ALT,
@@ -1031,7 +1158,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkButton(
             w_btns,
-            text="Open Config Folder",
+            text=self._t("btn_open_config_dir"),
             height=36,
             corner_radius=8,
             fg_color=BG_CARD_ALT,
@@ -1042,7 +1169,7 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkButton(
             w_btns,
-            text="Uninstall",
+            text=self._t("btn_uninstall"),
             height=36,
             corner_radius=8,
             fg_color="#472326",
@@ -1105,7 +1232,7 @@ class DiscordRpcApp(ctk.CTk):
         )
         ctk.CTkButton(
             card,
-            text="Browse...",
+            text=self._t("btn_browse"),
             width=80,
             fg_color=BG_CARD_ALT,
             hover_color=BORDER,
@@ -1127,15 +1254,15 @@ class DiscordRpcApp(ctk.CTk):
         top.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         ctk.CTkLabel(
             top,
-            text="Activity Logs",
+            text=self._t("logs_title"),
             font=ctk.CTkFont("Segoe UI", 20, "bold"),
             text_color=TEXT_PRIMARY,
         ).pack(side="left")
 
         ctk.CTkButton(
             top,
-            text="Clear Logs",
-            width=96,
+            text=self._t("btn_clear_logs"),
+            width=100,
             height=32,
             fg_color=BG_CARD_ALT,
             hover_color=BORDER,
@@ -1144,8 +1271,8 @@ class DiscordRpcApp(ctk.CTk):
 
         ctk.CTkButton(
             top,
-            text="Copy Logs",
-            width=96,
+            text=self._t("btn_copy_logs"),
+            width=100,
             height=32,
             fg_color=BG_CARD_ALT,
             hover_color=BORDER,
@@ -1168,13 +1295,15 @@ class DiscordRpcApp(ctk.CTk):
     # -------------------------------------------------------- Config & Actions
     def _load_settings_into_form(self) -> None:
         c = self.config_obj
-        preset_label = _PRESET_KEY_TO_LABEL.get(c.performance.preset, "Balanced")
+        preset_label = preset_key_to_label(c.performance.preset, self._lang)
         self._s_perf_preset.set(preset_label)
         self._s_ocr_threads.set(str(c.performance.ocr_threads))
         self._s_low_priority.set(c.performance.low_priority_process)
         self._s_in_match_interval.set(str(c.performance.in_match_vision_interval_sec))
         self._s_idle_interval.set(str(c.performance.idle_check_interval_sec))
 
+        self._s_language.set(language_to_label(c.language))
+        self._sb_lang_seg.set(language_to_label(c.language))
         self._s_start_windows.set(is_startup_enabled() or c.start_with_windows)
         self._s_start_minimized.set(c.start_minimized)
         self._s_check_updates.set(c.updates.check_on_startup)
@@ -1208,9 +1337,10 @@ class DiscordRpcApp(ctk.CTk):
         self._quick_hidden_var.set(c.vision.scrcpy.hidden)
         self._quick_reset_var.set(c.display.reset_timer_on_match)
         self._quick_preset_var.set(preset_label)
+        self._sync_preview_device_visibility()
 
     def _on_settings_preset_changed(self, chosen_label: str) -> None:
-        key = _PRESET_LABEL_TO_KEY.get(chosen_label, "balanced")
+        key = preset_label_to_key(chosen_label)
         preset = PERFORMANCE_PRESETS.get(key)
         if not preset:
             return
@@ -1224,7 +1354,7 @@ class DiscordRpcApp(ctk.CTk):
         self._s_scrcpy_size.set(str(preset["scrcpy_max_size"]))
 
     def _on_quick_preset_selected(self, chosen_label: str) -> None:
-        key = _PRESET_LABEL_TO_KEY.get(chosen_label, "balanced")
+        key = preset_label_to_key(chosen_label)
         apply_performance_preset(self.config_obj, key)
         set_process_low_priority(self.config_obj.performance.low_priority_process)
         save_config(self.config_obj, self.config_path)
@@ -1244,17 +1374,22 @@ class DiscordRpcApp(ctk.CTk):
 
     def _reset_defaults_clicked(self) -> None:
         fresh = AppConfig()
+        fresh.language = self._lang
         fresh.client_id = self.config_obj.client_id or DEFAULT_CLIENT_ID
         fresh.updates.github_token = self.config_obj.updates.github_token
         self.config_obj = fresh
         self._load_settings_into_form()
-        self._settings_toast.configure(text="Defaults loaded (click Save & Apply to persist)", text_color=YELLOW)
+        self._settings_toast.configure(text=self._t("toast_defaults_loaded"), text_color=YELLOW)
         self.after(3500, lambda: self._settings_toast.configure(text=""))
 
     def _save_settings_clicked(self) -> None:
         try:
             c = self.config_obj
-            c.performance.preset = _PRESET_LABEL_TO_KEY.get(self._s_perf_preset.get(), "balanced")
+            new_lang = normalize_language(self._s_language.get())
+            lang_changed = new_lang != self._lang
+            c.language = new_lang
+
+            c.performance.preset = preset_label_to_key(self._s_perf_preset.get())
             c.performance.ocr_threads = max(1, min(4, int(self._s_ocr_threads.get().strip() or "2")))
             c.performance.low_priority_process = self._s_low_priority.get()
             c.performance.in_match_vision_interval_sec = max(
@@ -1297,17 +1432,27 @@ class DiscordRpcApp(ctk.CTk):
                 self._emit_log(f"[!] {start_msg}")
 
             saved_to = save_config(c, self.config_path)
-            self._load_settings_into_form()
-            self._settings_toast.configure(text=f"✓ Saved {saved_to.name}", text_color=GREEN)
-            self.after(3000, lambda: self._settings_toast.configure(text=""))
-            self._restart_if_running()
+            if lang_changed:
+                self._restart_if_running()
+                self.after(10, lambda nl=new_lang, fname=saved_to.name: self._finish_lang_save(nl, fname))
+            else:
+                self._load_settings_into_form()
+                self._apply_live_state(self._latest_state)
+                self._settings_toast.configure(text=self._t("toast_saved", filename=saved_to.name), text_color=GREEN)
+                self.after(3000, lambda: self._settings_toast.configure(text=""))
+                self._restart_if_running()
         except ValueError as exc:
-            self._settings_toast.configure(text=f"Invalid numeric value: {exc}", text_color=RED)
+            self._settings_toast.configure(text=self._t("toast_invalid_num", err=exc), text_color=RED)
+
+    def _finish_lang_save(self, new_lang: str, filename: str) -> None:
+        self._apply_language_change(new_lang, save_and_restart=False)
+        self._settings_toast.configure(text=self._t("toast_saved", filename=filename), text_color=GREEN)
+        self.after(3000, lambda: self._settings_toast.configure(text=""))
 
     def _save_github_token(self) -> None:
         self.config_obj.updates.github_token = self._s_github_token.get().strip()
         save_config(self.config_obj, self.config_path)
-        self._upd_status_lbl.configure(text="✓ Saved GitHub Token to config.json.", text_color=GREEN)
+        self._upd_status_lbl.configure(text=self._t("toast_token_saved"), text_color=GREEN)
 
     def _restart_if_running(self) -> None:
         if self._running:
@@ -1319,16 +1464,10 @@ class DiscordRpcApp(ctk.CTk):
         installed = is_installed_in_windows()
         install_dir = get_install_dir()
         if installed:
-            txt = (
-                f"Status: Installed in Windows at {install_dir}\n"
-                "(Available in Start Menu, Installed Apps, and supports Launch with Windows)"
-            )
+            txt = self._t("install_status_installed", install_dir=install_dir)
             color = GREEN
         else:
-            txt = (
-                f"Status: Running portable from {BASE_DIR}\n"
-                "Click 'Install to Windows' to add Start Menu, Desktop shortcut, and Windows Installed Apps entry."
-            )
+            txt = self._t("install_status_portable", base_dir=BASE_DIR)
             color = TEXT_MUTED
         self._install_status_lbl.configure(text=txt, text_color=color)
 
@@ -1350,7 +1489,7 @@ class DiscordRpcApp(ctk.CTk):
             target = dist_exe if dist_exe.is_file() else Path(sys.executable).resolve()
         ico = ensure_ico_file()
         ok = create_windows_shortcut(target, get_desktop_shortcut_path(), icon_path=ico, working_dir=target.parent)
-        msg = "✓ Created Discord RPC Android shortcut on Desktop." if ok else "Failed to create Desktop shortcut."
+        msg = self._t("shortcut_created") if ok else self._t("shortcut_failed")
         self._emit_log(f"[Windows] {msg}")
         self._install_status_lbl.configure(text=msg, text_color=GREEN if ok else RED)
 
@@ -1367,7 +1506,7 @@ class DiscordRpcApp(ctk.CTk):
         if self._updating_now:
             return
         if not silent_if_latest:
-            self._upd_status_lbl.configure(text="Checking GitHub Releases for updates...", text_color=TEXT_MUTED)
+            self._upd_status_lbl.configure(text=self._t("upd_checking"), text_color=TEXT_MUTED)
             self._btn_check_upd.configure(state="disabled")
 
         token = self.config_obj.updates.github_token
@@ -1389,29 +1528,30 @@ class DiscordRpcApp(ctk.CTk):
 
         if info.is_update_available:
             size_str = f" ({_format_mb(info.asset_size)})" if info.asset_size else ""
-            msg = f"Update available: v{info.latest_version}{size_str} (current: v{info.current_version})"
+            msg = self._t("upd_available", latest=info.latest_version, size=size_str, current=info.current_version)
             self._upd_status_lbl.configure(text=msg, text_color=GREEN)
             self._btn_apply_upd.configure(state="normal" if info.asset_name else "disabled")
             self._set_textbox_text(
                 self._upd_notes_box,
-                info.notes or f"Version v{info.latest_version} is ready on GitHub Releases.",
+                info.notes or self._t("upd_ready_notes", latest=info.latest_version),
             )
             self._update_banner_lbl.configure(text=f"★ {msg}")
             self._update_banner.grid(row=1, column=0, sticky="ew", pady=(0, 12))
-            self._nav_buttons["updates"].configure(text="  Updates & App  ●")
-            self._emit_log(f"[Update] {msg}")
+            self._nav_buttons["updates"].configure(text=f"  {self._t('nav_updates')}  ●")
+            if not silent_if_latest:
+                self._emit_log(f"[Update] {msg}")
         else:
             self._btn_apply_upd.configure(state="disabled")
             self._update_banner.grid_forget()
-            self._nav_buttons["updates"].configure(text="  Updates & App")
+            self._nav_buttons["updates"].configure(text=f"  {self._t('nav_updates')}")
             if not silent_if_latest:
                 self._upd_status_lbl.configure(
-                    text=f"✓ You are up to date (v{info.current_version} • auth: {info.auth_source}).",
+                    text=self._t("upd_up_to_date", current=info.current_version, auth=info.auth_source),
                     text_color=GREEN,
                 )
                 self._set_textbox_text(
                     self._upd_notes_box,
-                    info.notes or f"Latest GitHub release is {info.tag_name}.",
+                    info.notes or self._t("upd_latest_notes", tag=info.tag_name),
                 )
 
     def _download_and_apply_update(self) -> None:
@@ -1420,17 +1560,14 @@ class DiscordRpcApp(ctk.CTk):
             return
         if not getattr(sys, "frozen", False):
             webbrowser.open(info.release_url)
-            self._upd_status_lbl.configure(
-                text="Running from Python source — opened GitHub Releases in your browser.",
-                text_color=YELLOW,
-            )
+            self._upd_status_lbl.configure(text=self._t("upd_source_opened"), text_color=YELLOW)
             return
 
         self._updating_now = True
         self._btn_check_upd.configure(state="disabled")
         self._btn_apply_upd.configure(state="disabled")
         self._upd_progress.set(0)
-        self._upd_status_lbl.configure(text=f"Downloading v{info.latest_version}...", text_color=BLURPLE)
+        self._upd_status_lbl.configure(text=self._t("upd_downloading", latest=info.latest_version), text_color=BLURPLE)
 
         current_exe = Path(sys.executable).resolve()
         new_exe = current_exe.with_name(f"{current_exe.stem}.new.exe")
@@ -1466,8 +1603,7 @@ class DiscordRpcApp(ctk.CTk):
             return
         self._stop_event.clear()
         self._running = True
-        self._toggle_btn.configure(text="Stop RPC", fg_color=RED, hover_color=RED_HOVER)
-        self._ov_badge.configure(text="  RUNNING  ", fg_color="#1B3A29", text_color=GREEN)
+        self._sync_running_state_ui()
         self._worker_thread = threading.Thread(target=self._run_worker, daemon=True)
         self._worker_thread.start()
 
@@ -1476,8 +1612,7 @@ class DiscordRpcApp(ctk.CTk):
             return
         self._running = False
         self._stop_event.set()
-        self._toggle_btn.configure(text="Start RPC", fg_color=GREEN, hover_color=GREEN_HOVER)
-        self._ov_badge.configure(text="  STOPPED  ", fg_color=BG_CARD_ALT, text_color=TEXT_MUTED)
+        self._sync_running_state_ui()
         self._emit_log("[*] Stopped Discord RPC.")
 
     def _emit_log(self, msg: str) -> None:
@@ -1546,8 +1681,9 @@ class DiscordRpcApp(ctk.CTk):
             )
 
             self._emit_log(
-                f"[*] Started RPC (mode={config.connection_mode}, CPU={config.performance.preset}, "
-                f"{config.performance.ocr_threads} OCR threads, scrcpy {config.vision.scrcpy.max_fps}fps)"
+                f"[*] Started RPC (lang={config.language}, mode={config.connection_mode}, "
+                f"CPU={config.performance.preset}, {config.performance.ocr_threads} OCR threads, "
+                f"scrcpy {config.vision.scrcpy.max_fps}fps)"
             )
             if presence.connect():
                 self._emit_log("[+] Connected to Discord Desktop IPC!")
@@ -1608,7 +1744,7 @@ class DiscordRpcApp(ctk.CTk):
             from core.adb_client import AdbClient
             from core.metadata_resolver import MetadataResolver
 
-            rows: list[dict[str, str]] = []
+            rows: list[dict[str, Any]] = []
             try:
                 registry = GameRegistry()
                 resolver = MetadataResolver(
@@ -1639,7 +1775,7 @@ class DiscordRpcApp(ctk.CTk):
                             "package": pkg,
                             "name": meta.name,
                             "detector": effective_det,
-                            "source": "On Device" if pkg in detected else "games.json",
+                            "on_device": pkg in detected,
                             "icon_url": meta.icon_url,
                         }
                     )
@@ -1657,12 +1793,12 @@ class DiscordRpcApp(ctk.CTk):
         filtered = [
             row
             for row in self._cached_games_rows
-            if not query or query in row["name"].lower() or query in row["package"].lower()
+            if not query or query in str(row["name"]).lower() or query in str(row["package"]).lower()
         ]
         if not filtered:
             ctk.CTkLabel(
                 self._games_scroll,
-                text="No games found yet (connect your Android phone and click Rescan Device).",
+                text=self._t("games_empty"),
                 text_color=TEXT_SUBTLE,
             ).grid(row=0, column=0, pady=24, padx=16)
             return
@@ -1688,25 +1824,27 @@ class DiscordRpcApp(ctk.CTk):
             card.grid(row=idx, column=0, sticky="ew", padx=10, pady=5)
             card.grid_columnconfigure(1, weight=1)
 
-            icon_img = self._icon_cache.get(row["icon_url"]) or fallback_small_icon
+            icon_img = self._icon_cache.get(str(row["icon_url"])) or fallback_small_icon
             ctk.CTkLabel(card, image=icon_img, text="").grid(row=0, column=0, rowspan=2, padx=(12, 12), pady=10)
             ctk.CTkLabel(
                 card,
-                text=row["name"],
+                text=str(row["name"]),
                 font=ctk.CTkFont("Segoe UI", 14, "bold"),
                 text_color=TEXT_PRIMARY,
                 anchor="w",
             ).grid(row=0, column=1, sticky="ew", pady=(10, 0))
             ctk.CTkLabel(
                 card,
-                text=row["package"],
+                text=str(row["package"]),
                 font=ctk.CTkFont("Consolas", 11),
                 text_color=TEXT_SUBTLE,
                 anchor="w",
             ).grid(row=1, column=1, sticky="ew", pady=(0, 10))
 
-            badge_text = " PUBG VISION " if row["detector"] == "pubg_mobile" else " PLAYING ONLY "
-            badge_color = detector_colors.get(row["detector"], BG_CARD_ALT)
+            badge_text = (
+                self._t("badge_pubg_vision") if row["detector"] == "pubg_mobile" else self._t("badge_playing_only")
+            )
+            badge_color = detector_colors.get(str(row["detector"]), BG_CARD_ALT)
             ctk.CTkLabel(
                 card,
                 text=badge_text,
@@ -1717,10 +1855,12 @@ class DiscordRpcApp(ctk.CTk):
                 height=22,
             ).grid(row=0, column=2, padx=(8, 12), pady=(10, 2), sticky="e")
 
-            src_color = GREEN if row["source"] == "On Device" else TEXT_SUBTLE
+            on_dev = bool(row.get("on_device"))
+            src_text = self._t("src_on_device") if on_dev else "games.json"
+            src_color = GREEN if on_dev else TEXT_SUBTLE
             ctk.CTkLabel(
                 card,
-                text=row["source"],
+                text=src_text,
                 font=ctk.CTkFont("Segoe UI", 11, "bold"),
                 text_color=src_color,
             ).grid(row=1, column=2, padx=(8, 12), pady=(0, 10), sticky="e")
@@ -1752,8 +1892,7 @@ class DiscordRpcApp(ctk.CTk):
                 elif kind == "worker_stopped":
                     self._running = False
                     if not self._in_tray:
-                        self._toggle_btn.configure(text="Start RPC", fg_color=GREEN, hover_color=GREEN_HOVER)
-                        self._ov_badge.configure(text="  STOPPED  ", fg_color=BG_CARD_ALT, text_color=TEXT_MUTED)
+                        self._sync_running_state_ui()
                 elif kind == "update_checked":
                     info, silent = payload
                     self._handle_update_checked(info, silent)
@@ -1762,32 +1901,37 @@ class DiscordRpcApp(ctk.CTk):
                     ratio = (done / total) if total > 0 else 0.0
                     self._upd_progress.set(min(1.0, max(0.0, ratio)))
                     self._upd_status_lbl.configure(
-                        text=f"Downloading update... {_format_mb(done)} / {_format_mb(total)} ({int(ratio * 100)}%)",
+                        text=self._t(
+                            "upd_downloading_prog",
+                            done=_format_mb(done),
+                            total=_format_mb(total),
+                            pct=int(ratio * 100),
+                        ),
                         text_color=BLURPLE,
                     )
                 elif kind == "update_ready":
                     new_exe, current_exe = payload
                     self._upd_progress.set(1.0)
-                    self._upd_status_lbl.configure(text="✓ Download complete! Installing and restarting...", text_color=GREEN)
+                    self._upd_status_lbl.configure(text=self._t("upd_download_done"), text_color=GREEN)
                     if launch_self_update_helper(new_exe, current_exe):
                         self.after(300, self.quit_app)
                     else:
                         self._updating_now = False
                         self._btn_check_upd.configure(state="normal")
-                        self._upd_status_lbl.configure(text="Failed to launch self-update helper.", text_color=RED)
+                        self._upd_status_lbl.configure(text=self._t("upd_helper_failed"), text_color=RED)
                 elif kind == "update_error":
                     self._updating_now = False
                     self._btn_check_upd.configure(state="normal")
                     self._btn_apply_upd.configure(state="normal")
-                    self._upd_status_lbl.configure(text=f"Update download error: {payload}", text_color=RED)
+                    self._upd_status_lbl.configure(text=self._t("upd_error", err=payload), text_color=RED)
         except queue.Empty:
             pass
         if not self._quitting:
             delay_ms = 600 if self._in_tray else 250
             self.after(delay_ms, self._drain_events)
 
-    def _prefetch_row_icons(self, rows: list[dict[str, str]]) -> None:
-        urls = [r["icon_url"] for r in rows if r.get("icon_url") and r["icon_url"] not in self._icon_cache]
+    def _prefetch_row_icons(self, rows: list[dict[str, Any]]) -> None:
+        urls = [str(r["icon_url"]) for r in rows if r.get("icon_url") and str(r["icon_url"]) not in self._icon_cache]
         if not urls:
             return
 
@@ -1809,43 +1953,59 @@ class DiscordRpcApp(ctk.CTk):
         battery = st.get("battery")
 
         if adb_ok:
-            self._set_label(self._sb_adb_label, f"● {model} ({kind or 'ADB'})", GREEN)
-            bat_str = f"Battery {battery}% • {serial}" if battery is not None else serial
+            self._set_label(self._sb_adb_label, self._t("sb_phone_connected", model=model, kind=kind or "ADB"), GREEN)
+            bat_str = self._t("sb_battery_serial", battery=battery, serial=serial) if battery is not None else serial
             self._set_label(self._sb_battery_label, bat_str)
-            self._set_label(self._m_adb_val, f"{kind or 'ADB'} • Connected", GREEN)
+            self._set_label(self._m_adb_val, self._t("metric_adb_connected", kind=kind or "ADB"), GREEN)
             self._set_label(self._m_adb_sub, f"{model} ({serial})" if serial else model)
         else:
-            self._set_label(self._sb_adb_label, "● Phone: Disconnected", RED)
-            self._set_label(self._sb_battery_label, st.get("error") or "Enable USB / Wireless Debugging")
-            self._set_label(self._m_adb_val, "Disconnected", RED)
-            self._set_label(self._m_adb_sub, "Waiting for device...")
+            self._set_label(self._sb_adb_label, self._t("sb_phone_disconnected"), RED)
+            self._set_label(self._sb_battery_label, st.get("error") or self._t("sb_enable_adb"))
+            self._set_label(self._m_adb_val, self._t("metric_adb_disconnected"), RED)
+            self._set_label(self._m_adb_sub, self._t("metric_adb_waiting"))
 
         if st.get("discord_connected"):
-            self._set_label(self._sb_discord_label, "● Discord: Connected", GREEN)
+            self._set_label(self._sb_discord_label, self._t("sb_discord_connected"), GREEN)
         else:
-            self._set_label(self._sb_discord_label, "● Discord: Waiting", YELLOW)
+            self._set_label(self._sb_discord_label, self._t("sb_discord_waiting"), YELLOW)
 
-        preset_lbl = _PRESET_KEY_TO_LABEL.get(st.get("perf_preset") or self.config_obj.performance.preset, "Balanced")
+        preset_lbl = preset_key_to_label(
+            st.get("perf_preset") or self.config_obj.performance.preset,
+            self._lang,
+        )
         src = st.get("capture_source") or ("adb" if self.config_obj.vision.enabled else "off")
-        settled_tag = " • Match locked" if st.get("settled_in_match") else ""
+        settled_tag = self._t("metric_perf_settled") if st.get("settled_in_match") else ""
         self._set_label(
             self._m_vis_val,
-            f"{preset_lbl} ({self.config_obj.performance.ocr_threads}T)" if self.config_obj.vision.enabled else "OCR Off",
+            f"{preset_lbl} ({self.config_obj.performance.ocr_threads}T)"
+            if self.config_obj.vision.enabled
+            else self._t("metric_perf_ocr_off"),
             TEXT_PRIMARY if self.config_obj.vision.enabled else TEXT_SUBTLE,
         )
-        self._set_label(self._m_vis_sub, f"Source: {src}{settled_tag}")
+        self._set_label(self._m_vis_sub, self._t("metric_perf_src", src=src, settled=settled_tag))
 
-        fg = st.get("foreground_package") or "Unknown"
+        fg = st.get("foreground_package") or self._t("metric_app_unknown")
         active_game = st.get("active_game") or ""
         detector = st.get("detector") or ""
-        self._set_label(self._m_app_val, active_game or "Not in game", TEXT_PRIMARY)
+        self._set_label(self._m_app_val, active_game or self._t("metric_app_not_in_game"), TEXT_PRIMARY)
         self._set_label(self._m_app_sub, f"{fg} ({detector})" if detector else fg)
+
+        self._sync_preview_device_visibility()
+        dev_parts: list[str] = []
+        if self.config_obj.display.show_device_info and adb_ok and model:
+            dev_parts.append(model)
+        if self.config_obj.display.show_battery and adb_ok and battery is not None:
+            dev_parts.append(f"{battery}%")
 
         if active_game:
             self._set_label(self._preview_title, active_game)
-            self._set_label(self._preview_state, st.get("state") or "Playing", TEXT_PRIMARY)
-            bat_suffix = f" • {battery}%" if battery is not None else ""
-            self._set_label(self._preview_device, f"Device: {model}{bat_suffix}")
+            self._set_label(
+                self._preview_state,
+                st.get("state") or translate_playing_state(self._lang),
+                TEXT_PRIMARY,
+            )
+            if dev_parts:
+                self._set_label(self._preview_device, self._t("rpc_device_prefix", text=" • ".join(dev_parts)))
             icon_url = st.get("icon_url") or ""
             if icon_url != self._current_icon_url:
                 self._current_icon_url = icon_url
@@ -1862,28 +2022,30 @@ class DiscordRpcApp(ctk.CTk):
             if self._current_icon_url:
                 self._current_icon_url = ""
                 self._preview_icon_label.configure(image=self._default_game_ctk)
-            self._set_label(self._preview_title, "Waiting for a game on your Android phone...")
-            self._set_label(
-                self._preview_state,
-                "Deep match/map/squad Vision for PUBG Mobile • Simple 'Playing' status for all other games",
-                TEXT_MUTED,
-            )
-            self._set_label(self._preview_device, f"Device: {model}" if adb_ok else "Device: not connected")
+            self._set_label(self._preview_title, self._t("rpc_waiting_title"))
+            self._set_label(self._preview_state, self._t("rpc_waiting_state"), TEXT_MUTED)
+            if dev_parts:
+                self._set_label(self._preview_device, self._t("rpc_device_prefix", text=" • ".join(dev_parts)))
+            else:
+                self._set_label(self._preview_device, self._t("rpc_device_disconnected"))
 
     def _fetch_preview_icon(self, url: str) -> None:
         pil_img = load_game_icon_image(url, size=152)
         ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(76, 76))
         self._events.put(("icon_ready", (url, ctk_img)))
 
+    def _update_preview_timer_once(self) -> None:
+        start_ts = self._latest_state.get("session_start_ts") if self._running else None
+        if start_ts is not None:
+            self._set_label(self._preview_timer, self._t("rpc_elapsed", elapsed=_format_elapsed(start_ts)), GREEN)
+        else:
+            self._set_label(self._preview_timer, self._t("rpc_elapsed", elapsed="00:00"), TEXT_SUBTLE)
+
     def _refresh_timer_tick(self) -> None:
         if self._quitting:
             return
         if not self._in_tray:
-            start_ts = self._latest_state.get("session_start_ts") if self._running else None
-            if start_ts is not None:
-                self._set_label(self._preview_timer, f"●  {_format_elapsed(start_ts)} elapsed", GREEN)
-            else:
-                self._set_label(self._preview_timer, "●  00:00 elapsed", TEXT_SUBTLE)
+            self._update_preview_timer_once()
         self.after(2000 if self._in_tray else 1000, self._refresh_timer_tick)
 
     def _append_log(self, msg: str) -> None:
@@ -1930,23 +2092,33 @@ class DiscordRpcApp(ctk.CTk):
         self.clipboard_append("\n".join(self._log_lines))
 
     # ------------------------------------------------------------ System Tray
-    def _start_tray_icon(self) -> None:
-        menu = pystray.Menu(
-            pystray.MenuItem("Open Window", lambda *_: self.after(0, self._show_from_tray), default=True),
-            pystray.MenuItem("Start / Stop RPC", lambda *_: self.after(0, self.toggle_rpc)),
+    def _build_tray_menu(self) -> pystray.Menu:
+        return pystray.Menu(
+            pystray.MenuItem(self._t("tray_open"), lambda *_: self.after(0, self._show_from_tray), default=True),
+            pystray.MenuItem(self._t("tray_toggle"), lambda *_: self.after(0, self.toggle_rpc)),
             pystray.MenuItem(
-                "Check for Updates",
+                self._t("tray_updates"),
                 lambda *_: self.after(0, self._open_updates_from_tray),
             ),
-            pystray.MenuItem("Quit", lambda *_: self.after(0, self.quit_app)),
+            pystray.MenuItem(self._t("tray_quit"), lambda *_: self.after(0, self.quit_app)),
         )
+
+    def _start_tray_icon(self) -> None:
         self._tray_icon = pystray.Icon(
             "DiscordRPCAndroid",
             create_brand_icon_image(64),
             f"{APP_NAME} v{APP_VERSION}",
-            menu,
+            self._build_tray_menu(),
         )
         threading.Thread(target=self._tray_icon.run, daemon=True).start()
+
+    def _refresh_tray_menu(self) -> None:
+        if self._tray_icon is not None:
+            try:
+                self._tray_icon.menu = self._build_tray_menu()
+                self._tray_icon.update_menu()
+            except Exception:
+                pass
 
     def _open_updates_from_tray(self) -> None:
         self._show_from_tray()

@@ -1,4 +1,6 @@
 {
+  "config_version": 2,
+  "language": "en",
   "client_id": "1454094403076358187",
   "adb_path": "",
   "connection_mode": "auto",
@@ -41,8 +43,8 @@
   },
   "display": {
     "status_display_type": "details",
-    "show_device_info": true,
-    "show_battery": true,
+    "show_device_info": false,
+    "show_battery": false,
     "reset_timer_on_match": false,
     "fallback_image": "default"
   },

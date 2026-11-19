@@ -11,6 +11,7 @@ from typing import Any, Optional
 import numpy as np
 
 from core.config import resolve_resource_path
+from core.i18n import normalize_language
 from core.metadata_resolver import GameMetadata
 from core.vision import VisionEngine
 
@@ -34,9 +35,15 @@ class PresenceOutput:
 class BaseGameDetector(ABC):
     """Abstract base detector for a game or game family."""
 
-    def __init__(self, vision: Optional[VisionEngine] = None, profile_name: str = "") -> None:
+    def __init__(
+        self,
+        vision: Optional[VisionEngine] = None,
+        profile_name: str = "",
+        language: str = "en",
+    ) -> None:
         self.vision = vision
         self.profile_name = profile_name
+        self.language = normalize_language(language)
         self.profile: dict[str, Any] = self._load_profile(profile_name) if profile_name else {}
 
     @staticmethod

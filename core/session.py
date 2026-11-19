@@ -203,7 +203,7 @@ class RpcSessionController:
                 self.active_detector.reset()
             self.active_package = pkg
             self.active_meta = meta
-            self.active_detector = create_detector(meta, vision=self.vision)
+            self.active_detector = create_detector(meta, vision=self.vision, language=self.config.language)
             if isinstance(self.active_detector, GenericGameDetector) and self.screen_grabber is not None:
                 self.screen_grabber.stop_managed()
             self.session_start_ts = ts

@@ -9,6 +9,16 @@ import cv2
 import numpy as np
 from rapidfuzz import fuzz
 
+from core.i18n import (
+    translate_playing_state,
+    translate_pubg_event,
+    translate_pubg_event_fallback,
+    translate_pubg_map,
+    translate_pubg_play_mode,
+    translate_pubg_ranked,
+    translate_pubg_scene,
+    translate_pubg_team_fallback,
+)
 from core.metadata_resolver import GameMetadata
 from core.vision import (
     contains_any_keyword,
@@ -88,8 +98,13 @@ def _detect_ranked_label(text: str) -> str:
 class PubgMobileDetector(BaseGameDetector):
     """Detects Lobby vs Loading vs In-Match, Game Mode, Map, Themed Event, Perspective, and Squad size."""
 
-    def __init__(self, vision=None, profile_name: str = "pubg_mobile") -> None:
-        super().__init__(vision=vision, profile_name=profile_name)
+    def __init__(
+        self,
+        vision=None,
+        profile_name: str = "pubg_mobile",
+        language: str = "en",
+    ) -> None:
+        super().__init__(vision=vision, profile_name=profile_name, language=language)
         self.scene: str = "UNKNOWN"
         self.play_mode: str = ""
         self.map_name: str = ""
@@ -172,9 +187,12 @@ class PubgMobileDetector(BaseGameDetector):
             party_id = f"{meta.package}-{self.team_mode or 'team'}"
             party_size = [self.team_count, self.max_team_size]
 
-        large_text = self.map_name or self.play_mode or meta.name
-        if self.map_name and self.event_name and self.event_name.lower() not in self.map_name.lower():
-            large_text = f"{self.map_name} - {self.event_name}"
+        display_map = translate_pubg_map(self.map_name, self.language) if self.map_name else ""
+        display_play = translate_pubg_play_mode(self.play_mode, self.language) if self.play_mode else ""
+        display_event = translate_pubg_event(self.event_name, self.language) if self.event_name else ""
+        large_text = display_map or display_play or meta.name
+        if display_map and display_event and display_event.lower() not in display_map.lower():
+            large_text = f"{display_map} - {display_event}"
 
         return PresenceOutput(
             details=meta.name,
@@ -942,47 +960,47 @@ class PubgMobileDetector(BaseGameDetector):
         return ""
 
     def _format_state(self, device_tag: str) -> str:
-        parts: list[str] = []
-        if self.scene == "LOBBY":
-            parts.append("In Lobby")
-        elif self.scene == "MODE_SELECT":
-            parts.append("Selecting Map")
-        elif self.scene == "LOADING":
-            parts.append("Loading Match")
-        elif self.scene == "IN_MATCH":
-            parts.append("In Match")
-        else:
-            return f"Playing • {device_tag}" if device_tag else "Playing"
+        scene_label = translate_pubg_scene(self.scene, self.language)
+        if not scene_label:
+            return translate_playing_state(self.language, device_tag)
+
+        parts: list[str] = [scene_label]
+        display_play = translate_pubg_play_mode(self.play_mode, self.language) if self.play_mode else ""
+        display_map = translate_pubg_map(self.map_name, self.language) if self.map_name else ""
+        display_event = translate_pubg_event(self.event_name, self.language) if self.event_name else ""
+        event_fallback = translate_pubg_event_fallback(self.language)
+        display_ranked = translate_pubg_ranked(self.ranked_label, self.language) if self.ranked_label else ""
 
         def build_mode_segment(include_play_mode: bool) -> str:
             mode_parts: list[str] = []
             if (
                 include_play_mode
-                and self.play_mode
+                and display_play
+                and display_play.lower() not in (display_map or "").lower()
                 and self.play_mode.lower() not in (self.map_name or "").lower()
             ):
-                mode_parts.append(self.play_mode)
-            if self.map_name:
-                if self.event_name and self.event_name.lower() not in self.map_name.lower():
-                    map_part = f"{self.map_name} ({self.event_name})"
+                mode_parts.append(display_play)
+            if display_map:
+                if display_event and display_event.lower() not in display_map.lower():
+                    map_part = f"{display_map} ({display_event})"
                 elif self.is_themed_event:
-                    map_part = f"{self.map_name} (Event)"
+                    map_part = f"{display_map} ({event_fallback})"
                 else:
-                    map_part = self.map_name
+                    map_part = display_map
                 mode_parts.append(map_part)
-            elif self.event_name:
-                mode_parts.append(self.event_name)
+            elif display_event:
+                mode_parts.append(display_event)
             elif self.is_themed_event and mode_parts:
-                mode_parts[-1] = f"{mode_parts[-1]} (Event)"
-            if self.ranked_label:
-                mode_parts.append(self.ranked_label)
+                mode_parts[-1] = f"{mode_parts[-1]} ({event_fallback})"
+            if display_ranked:
+                mode_parts.append(display_ranked)
             return " - ".join(mode_parts)
 
         tail_parts: list[str] = []
         if self.team_mode == "Solo":
             tail_parts.append("Solo")
         elif self.team_count is not None:
-            label = self.team_mode or "Team"
+            label = self.team_mode or translate_pubg_team_fallback(self.language)
             tail_parts.append(f"{label} {self.team_count}/{self.max_team_size}")
         elif self.team_mode:
             tail_parts.append(self.team_mode)
@@ -993,7 +1011,7 @@ class PubgMobileDetector(BaseGameDetector):
         if self.map_name or self.play_mode or self.event_name:
             mode_seg = build_mode_segment(include_play_mode=True)
             candidate = " • ".join([*parts, mode_seg, *tail_parts]) if mode_seg else " • ".join([*parts, *tail_parts])
-            if len(candidate.encode("utf-8")) > 128 and self.play_mode:
+            if len(candidate.encode("utf-8")) > 128 and display_play:
                 mode_seg = build_mode_segment(include_play_mode=False)
                 candidate = " • ".join([*parts, mode_seg, *tail_parts]) if mode_seg else " • ".join([*parts, *tail_parts])
             return candidate
