@@ -73,16 +73,26 @@ def preset_label_to_key(label: str) -> str:
 # ------------------------------------------------------ Discord Rich Presence
 _PUBG_SCENES: dict[str, dict[str, str]] = {
     "en": {
+        "LAUNCHING": "Launching Game",
         "LOBBY": "In Lobby",
         "MODE_SELECT": "Selecting Map",
+        "MATCHMAKING": "Matchmaking",
+        "LOADING_MATCH": "Loading Match",
         "LOADING": "Loading Match",
         "IN_MATCH": "In Match",
+        "MATCH_RESULTS": "Match Results",
+        "RETURNING_LOBBY": "Returning to Lobby",
     },
     "vi": {
+        "LAUNCHING": "Đang vào game",
         "LOBBY": "Ở sảnh",
         "MODE_SELECT": "Đang chọn map",
-        "LOADING": "Đang vào trận",
+        "MATCHMAKING": "Đang tìm trận",
+        "LOADING_MATCH": "Đang load vào trận",
+        "LOADING": "Đang load vào trận",
         "IN_MATCH": "Trong trận",
+        "MATCH_RESULTS": "Tổng kết trận",
+        "RETURNING_LOBBY": "Đang load ra sảnh",
     },
 }
 

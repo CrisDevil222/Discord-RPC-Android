@@ -1,6 +1,6 @@
 # Discord-RPC-Android
 
-Displays live Discord Rich Presence for Android games from your PC over USB or Wi-Fi ADB (including Android 11+ Wireless Debugging), featuring **deep PUBG Mobile Vision OCR** (Lobby / Selecting Map / Loading / In Match, Game Mode, Map, Themed Event, Ranked/Unranked, Perspective, and Squad size) and lightweight **`Playing`** status for all other Android games.
+Displays live Discord Rich Presence for Android games from your PC over USB or Wi-Fi ADB (including Android 11+ Wireless Debugging), featuring **deep 8-stage PUBG Mobile Vision OCR** (Launching Game → In Lobby → Selecting Map → Matchmaking → Loading Match → In Match → Match Results with placement `#N` → Returning to Lobby, plus Game Mode, Map, Themed Event, Ranked/Unranked, Perspective, and Squad size) and lightweight **`Playing`** status for all other Android games.
 
 ## Key Features
 

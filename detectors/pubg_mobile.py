@@ -34,6 +34,8 @@ _SQUAD_COUNT_RE = re.compile(r"\b([1-4])\s*/\s*([1-4])\b")
 _MATCHMAKING_TIMER_RE = re.compile(r"(?:^|\s)(0\d\s*:\s*\d{2})\b")
 _LOADING_PCT_RE = re.compile(r"\b\d{1,3}\s*%")
 _VERSION_OR_DATE_RE = re.compile(r"\b(?:20\d{2}[-/]\d{1,2}|\d+\.\d+\.\d+)\b")
+_TRAINING_TIMER_RE = re.compile(r"\b\d+\s*[gh]\s*\d+\s*[pm]\b", re.IGNORECASE)
+_RESULT_RANK_RE = re.compile(r"#\s*(\d{1,3})\b")
 # Matches e.g. "TPP 4", "TPP4", "TPP | 44", "TPP | 2 4" (taking the last team digit 1/2/4)
 _TEAM_DIGIT_RE = re.compile(
     r"\b(?:T\s*P\s*P|F\s*P\s*P|TPP|FPP|TP|FP)(?=\b|[0-9|/:])[^0-9A-Za-z]{0,12}(?:[0-9]{1,2}\s+)?[0-9]{0,2}([124])(?=\b|[^0-9])"
@@ -115,6 +117,7 @@ class PubgMobileDetector(BaseGameDetector):
         self.max_team_size: int = 4
         self.team_count: Optional[int] = None
         self.perspective: str = ""
+        self.result_placement: str = ""
         self.match_locked: bool = False
 
         # Stabilizers
@@ -129,6 +132,8 @@ class PubgMobileDetector(BaseGameDetector):
         self._pending_dynamic_event: str = ""
         self._watermark_settled: bool = False
         self._in_match_tick: int = 0
+        self._is_training_grounds: bool = False
+        self._return_lobby_miss_streak: int = 0
 
     @property
     def is_settled_in_match(self) -> bool:
@@ -150,6 +155,7 @@ class PubgMobileDetector(BaseGameDetector):
         self.team_mode = ""
         self.max_team_size = 4
         self.perspective = ""
+        self.result_placement = ""
         self.match_locked = False
         self._pending_team_mode = ""
         self._allow_instant_team_switch = True
@@ -158,6 +164,8 @@ class PubgMobileDetector(BaseGameDetector):
         self._pending_dynamic_event = ""
         self._watermark_settled = False
         self._in_match_tick = 0
+        self._is_training_grounds = False
+        self._return_lobby_miss_streak = 0
         self._reset_match_teammate_state()
 
     def _reset_match_teammate_state(self) -> None:
@@ -183,7 +191,7 @@ class PubgMobileDetector(BaseGameDetector):
         state_text = self._format_state(device_tag)
         party_id = ""
         party_size: Optional[list[int]] = None
-        if self.team_count is not None and self.max_team_size > 1:
+        if self.scene in ("LOBBY", "MATCHMAKING", "IN_MATCH") and self.team_count is not None and self.max_team_size > 1:
             party_id = f"{meta.package}-{self.team_mode or 'team'}"
             party_size = [self.team_count, self.max_team_size]
 
@@ -210,6 +218,7 @@ class PubgMobileDetector(BaseGameDetector):
         self,
         frame: np.ndarray,
         prefetched_wm: Optional[list[tuple[str, float]]],
+        is_training: bool = False,
     ) -> None:
         if self.scene != "IN_MATCH":
             self._reset_match_teammate_state()
@@ -217,10 +226,26 @@ class PubgMobileDetector(BaseGameDetector):
             self._pending_dynamic_event = ""
             self._watermark_settled = False
             self._in_match_tick = 0
+            self.result_placement = ""
+            self._is_training_grounds = is_training
         self.scene = "IN_MATCH"
         self.match_locked = True
         self._from_mode_select = False
         self._in_match_tick += 1
+
+        if is_training or self._is_training_grounds:
+            self._is_training_grounds = True
+            self.play_mode = "Training"
+            self.map_name = "Training Grounds"
+            self.ranked_label = ""
+            self.event_name = ""
+            self.is_themed_event = False
+            self.team_mode = ""
+            self.team_count = None
+            self.perspective = ""
+            self._watermark_settled = True
+            self._team_count_locked = True
+            return
 
         # Once watermark / squad count are settled, re-verify only periodically to save ~85% OCR CPU
         if prefetched_wm is not None or not self._watermark_settled or (self._in_match_tick % 5 == 0):
@@ -228,68 +253,167 @@ class PubgMobileDetector(BaseGameDetector):
         if not self._team_count_locked or (self._in_match_tick % 5 == 0):
             self._read_match_teammates(frame)
 
+    def _enter_lobby_scene(self, kind: str, frame: np.ndarray) -> None:
+        if self.scene not in ("LOBBY", "MATCHMAKING"):
+            self._reset_match_teammate_state()
+            self._non_event_wm_streak = 0
+            self._pending_dynamic_event = ""
+            self._watermark_settled = False
+            self._in_match_tick = 0
+            self._is_training_grounds = False
+            self.result_placement = ""
+            if self._from_mode_select:
+                # User visited Mode Select and may have switched team mode or toggled themed mode
+                self._allow_instant_team_switch = True
+                self.is_themed_event = False
+                self.event_name = ""
+        self.scene = kind
+        self.match_locked = False
+        self._read_lobby_details(frame)
+        self._from_mode_select = False
+
+    def _enter_mode_select(self) -> None:
+        if self.scene in ("IN_MATCH", "MATCH_RESULTS"):
+            self._reset_match_teammate_state()
+            self._watermark_settled = False
+            self._in_match_tick = 0
+            self._is_training_grounds = False
+            self.result_placement = ""
+        self.scene = "MODE_SELECT"
+        self.match_locked = False
+        self._from_mode_select = True
+
+    def _enter_results_scene(self) -> None:
+        if self.scene != "MATCH_RESULTS":
+            self._reset_match_teammate_state()
+            self._watermark_settled = False
+            self._in_match_tick = 0
+            self._is_training_grounds = False
+        self.scene = "MATCH_RESULTS"
+        self.match_locked = False
+
+    def _enter_loading_scene(self, kind: str) -> None:
+        if self.scene == "IN_MATCH":
+            self._reset_match_teammate_state()
+            self._watermark_settled = False
+            self._in_match_tick = 0
+            self._is_training_grounds = False
+        if kind == "LOADING_MATCH" and self._from_mode_select:
+            # Entered Training Grounds / WOW directly from Mode Select without returning to Lobby
+            self.play_mode = ""
+            self.map_name = ""
+            self.event_name = ""
+            self.is_themed_event = False
+            self.ranked_label = ""
+            self.team_mode = ""
+            self.perspective = ""
+            self._from_mode_select = False
+        if kind in ("RETURNING_LOBBY", "LAUNCHING"):
+            self.result_placement = ""
+            if self.play_mode == "Training" or self.map_name == "Training Grounds":
+                self.play_mode = ""
+                self.map_name = ""
+            self._reset_match_teammate_state()
+        self._return_lobby_miss_streak = 0
+        self.scene = kind
+
     def _update_state_from_frame(self, frame: np.ndarray) -> None:
         assert self.vision is not None
 
-        # Scene-aware short-circuit: when already IN_MATCH, check match HUD first to skip 3 wasted OCR calls
+        # Path 1: Already IN_MATCH -> fast 1-crop HUD check first; if match ended, check Results / Return Loading
         if self.scene == "IN_MATCH":
-            is_match, prefetched_wm = self._detect_match(frame)
+            is_match, prefetched_wm, is_training = self._detect_match(frame)
             if is_match:
-                self._enter_match_frame(frame, prefetched_wm)
+                self._enter_match_frame(frame, prefetched_wm, is_training=is_training)
+                return
+            if self._detect_match_results(frame):
+                self._enter_results_scene()
+                return
+            load_kind = self._detect_loading_kind(frame)
+            if load_kind:
+                self._enter_loading_scene(load_kind)
+                return
+            lobby_kind = self._detect_lobby_kind(frame)
+            if lobby_kind:
+                self._enter_lobby_scene(lobby_kind, frame)
+                return
+            if self._detect_mode_select(frame):
+                self._enter_mode_select()
+                return
+            return
+
+        # Path 2: Already MATCH_RESULTS -> stay while browsing medals/MVP/podium, then catch Return to Lobby
+        if self.scene == "MATCH_RESULTS":
+            if self._detect_match_results(frame):
+                self._enter_results_scene()
+                return
+            load_kind = self._detect_loading_kind(frame)
+            if load_kind:
+                self._enter_loading_scene(load_kind)
+                return
+            lobby_kind = self._detect_lobby_kind(frame)
+            if lobby_kind:
+                self._enter_lobby_scene(lobby_kind, frame)
+                return
+            if self._detect_mode_select(frame):
+                self._enter_mode_select()
+                return
+            is_match, prefetched_wm, is_training = self._detect_match(frame)
+            if is_match:
+                self._enter_match_frame(frame, prefetched_wm, is_training=is_training)
+                return
+            return
+
+        # Path 3: Already on a Loading screen -> 1-crop fast check while progress bar ticks
+        if self.scene in ("LOADING_MATCH", "RETURNING_LOBBY"):
+            load_kind = self._detect_loading_kind(frame)
+            if load_kind:
+                self._enter_loading_scene(load_kind)
                 return
 
-        if self._detect_lobby(frame):
-            if self.scene != "LOBBY":
-                self._reset_match_teammate_state()
-                self._non_event_wm_streak = 0
-                self._pending_dynamic_event = ""
-                self._watermark_settled = False
-                self._in_match_tick = 0
-                if self._from_mode_select:
-                    # User visited Mode Select and may have switched team mode or toggled themed mode
-                    self._allow_instant_team_switch = True
-                    self.is_themed_event = False
-                    self.event_name = ""
-            self.scene = "LOBBY"
-            self.match_locked = False
-            self._read_lobby_details(frame)
-            self._from_mode_select = False
+        # Path 4: General Detection (UNKNOWN, LAUNCHING, LOBBY, MATCHMAKING, MODE_SELECT, or loading finished)
+        lobby_kind = self._detect_lobby_kind(frame)
+        if lobby_kind:
+            self._enter_lobby_scene(lobby_kind, frame)
             return
 
         if self._detect_mode_select(frame):
-            if self.scene == "IN_MATCH":
-                self._reset_match_teammate_state()
-                self._watermark_settled = False
-                self._in_match_tick = 0
-            self.scene = "MODE_SELECT"
-            self.match_locked = False
-            self._from_mode_select = True
+            self._enter_mode_select()
             return
 
-        if self.scene != "IN_MATCH":
-            is_match, prefetched_wm = self._detect_match(frame)
-            if is_match:
-                self._enter_match_frame(frame, prefetched_wm)
-                return
-
-        if self._detect_loading(frame):
-            if self.scene == "IN_MATCH":
-                self._reset_match_teammate_state()
-                self._watermark_settled = False
-                self._in_match_tick = 0
-            self.scene = "LOADING"
+        is_match, prefetched_wm, is_training = self._detect_match(frame)
+        if is_match:
+            self._enter_match_frame(frame, prefetched_wm, is_training=is_training)
             return
 
-    def _detect_lobby(self, frame: np.ndarray) -> bool:
+        if self._detect_match_results(frame):
+            self._enter_results_scene()
+            return
+
+        load_kind = self._detect_loading_kind(frame)
+        if load_kind:
+            self._enter_loading_scene(load_kind)
+            return
+
+        if self.scene in ("UNKNOWN", "LAUNCHING") and self._detect_launching(frame):
+            self.scene = "LAUNCHING"
+            return
+
+        # If return-to-lobby loading bar disappeared for 2 consecutive frames (e.g. user jumped straight
+        # into Season / Shop / Inventory submenu), promote cleanly to LOBBY so it never sticks loading.
+        if self.scene == "RETURNING_LOBBY":
+            self._return_lobby_miss_streak += 1
+            if self._return_lobby_miss_streak >= 2:
+                self._return_lobby_miss_streak = 0
+                self.scene = "LOBBY"
+
+    def _detect_lobby_kind(self, frame: np.ndarray) -> str:
+        """Detect Lobby ('LOBBY') vs active Matchmaking ('MATCHMAKING') from bottom-left start button."""
         assert self.vision is not None
         roi = self.get_roi("lobby_start_btn")
         if not roi:
-            return False
+            return ""
         crop = crop_roi(frame, roi)
-
-        tmpl = self.get_template_path("lobby_start")
-        if tmpl and self.vision.match_template(crop, tmpl) > 0:
-            return True
 
         text = self.vision.read_text(crop, preprocess_mode="bright_text")
         low = text.lower()
@@ -299,22 +423,67 @@ class PubgMobileDetector(BaseGameDetector):
             or "hdr" in low
             or _VERSION_OR_DATE_RE.search(text)
         ):
-            return False
-        if contains_any_keyword(text, self.profile.get("lobby_keywords", [])):
-            return True
-        if _MATCHMAKING_TIMER_RE.search(text):
-            return True
+            return ""
+
+        mm_kws = self.profile.get("matchmaking_keywords", [])
+        if _MATCHMAKING_TIMER_RE.search(text) or (mm_kws and contains_any_keyword(text, mm_kws)):
+            return "MATCHMAKING"
+
+        tmpl = self.get_template_path("lobby_start")
+        if tmpl and self.vision.match_template(crop, tmpl) > 0:
+            return "LOBBY"
+
+        start_kws = self.profile.get("lobby_start_keywords") or self.profile.get("lobby_keywords", [])
+        if contains_any_keyword(text, start_kws):
+            return "LOBBY"
+        return ""
+
+    def _detect_lobby(self, frame: np.ndarray) -> bool:
+        return bool(self._detect_lobby_kind(frame))
+
+    def _detect_launching(self, frame: np.ndarray) -> bool:
+        """Detect game boot splash, checking-for-updates bar, or center PUBG MOBILE title screen."""
+        assert self.vision is not None
+        launch_kws = self.profile.get("launch_keywords", [])
+
+        splash_roi = self.get_roi("launch_splash")
+        if splash_roi:
+            crop = crop_roi(frame, splash_roi)
+            text = self.vision.read_text(crop, preprocess_mode="default")
+            if not text:
+                text = self.vision.read_text(crop, preprocess_mode="bright_text")
+            if text:
+                low = text.lower()
+                if (launch_kws and contains_any_keyword(text, launch_kws, score_cutoff=80.0)) or (
+                    "pubg" in low and "mobile" in low
+                ):
+                    return True
+
+        status_roi = self.get_roi("launch_status_bottom")
+        if status_roi and launch_kws:
+            text = self.vision.read_text(crop_roi(frame, status_roi), preprocess_mode="default")
+            if text and contains_any_keyword(text, launch_kws, score_cutoff=78.0):
+                return True
         return False
 
     def _detect_mode_select(self, frame: np.ndarray) -> bool:
         assert self.vision is not None
         roi = self.get_roi("mode_select_sidebar")
-        if not roi:
-            return False
-        text = self.vision.read_text(crop_roi(frame, roi), preprocess_mode="default")
-        if not text:
-            text = self.vision.read_text(crop_roi(frame, roi), preprocess_mode="bright_text")
-        return contains_any_keyword(text, self.profile.get("mode_select_keywords", []))
+        if roi:
+            text = self.vision.read_text(crop_roi(frame, roi), preprocess_mode="default")
+            if not text:
+                text = self.vision.read_text(crop_roi(frame, roi), preprocess_mode="bright_text")
+            if contains_any_keyword(text, self.profile.get("mode_select_keywords", [])):
+                return True
+
+        if self.scene in ("LOBBY", "MATCHMAKING", "MODE_SELECT"):
+            ms_roi = self.get_roi("match_settings_header")
+            ms_kws = self.profile.get("match_settings_keywords", [])
+            if ms_roi and ms_kws:
+                ms_text = self.vision.read_text(crop_roi(frame, ms_roi), preprocess_mode="default")
+                if ms_text and contains_any_keyword(ms_text, ms_kws, score_cutoff=80.0):
+                    return True
+        return False
 
     def _ocr_watermark_lines(self, frame: np.ndarray) -> list[tuple[str, float]]:
         """Read bottom-right in-match watermark lines cleanly (supports both real VisionEngine and legacy mocks)."""
@@ -356,7 +525,7 @@ class PubgMobileDetector(BaseGameDetector):
             wm_text = self.vision.read_text(crop, preprocess_mode="default")
         return [(wm_text, 0.9)] if wm_text else []
 
-    def _detect_match(self, frame: np.ndarray) -> tuple[bool, Optional[list[tuple[str, float]]]]:
+    def _detect_match(self, frame: np.ndarray) -> tuple[bool, Optional[list[tuple[str, float]]], bool]:
         assert self.vision is not None
         for roi_key in ("match_alive", "match_alive_alt"):
             roi = self.get_roi(roi_key)
@@ -366,13 +535,15 @@ class PubgMobileDetector(BaseGameDetector):
             if roi_key == "match_alive":
                 tmpl = self.get_template_path("match_alive_icon")
                 if tmpl and self.vision.match_template(crop, tmpl) > 0:
-                    return True, None
+                    return True, None, False
 
             text = self.vision.read_text(crop, preprocess_mode="default")
             if not text:
                 text = self.vision.read_text(crop, preprocess_mode="bright_text")
+            if roi_key == "match_alive" and _TRAINING_TIMER_RE.search(text):
+                return True, None, True
             if contains_any_keyword(text, self.profile.get("match_keywords", [])):
-                return True, None
+                return True, None, False
 
         wm_lines = self._ocr_watermark_lines(frame)
         if wm_lines:
@@ -381,8 +552,65 @@ class PubgMobileDetector(BaseGameDetector):
                 not contains_any_keyword(joined, _LOBBY_WATERMARK_NOISE, score_cutoff=80.0)
                 and fuzzy_match_dict(joined, self.profile.get("maps", {}), score_cutoff=84.0)
             ):
-                return True, wm_lines
-        return False, None
+                return True, wm_lines, False
+
+        # Spawn Island countdown ("Trận chiến bắt đầu sau 20 giây") & Team Assemble ("Tập Hợp Đội!")
+        if self.scene in ("LOADING_MATCH", "IN_MATCH"):
+            cd_kws = self.profile.get("match_countdown_keywords", [])
+            if cd_kws:
+                for roi_key in ("match_countdown", "match_assemble"):
+                    roi = self.get_roi(roi_key)
+                    if not roi:
+                        continue
+                    text = self.vision.read_text(crop_roi(frame, roi), preprocess_mode="default")
+                    if text and contains_any_keyword(text, cd_kws, score_cutoff=78.0):
+                        return True, None, False
+
+        return False, None, False
+
+    def _detect_match_results(self, frame: np.ndarray) -> bool:
+        """Detect post-match summary screens (Victory / Defeat / Rating / MVP Podium)."""
+        assert self.vision is not None
+        btn_hit = False
+        btn_kws = self.profile.get("result_button_keywords", [])
+        btn_roi = self.get_roi("result_action_btn")
+        if btn_roi and btn_kws:
+            crop = crop_roi(frame, btn_roi)
+            btn_text = self.vision.read_text(crop, preprocess_mode="default")
+            if not btn_text:
+                btn_text = self.vision.read_text(crop, preprocess_mode="bright_text")
+            if btn_text and contains_any_keyword(btn_text, btn_kws, score_cutoff=82.0):
+                btn_hit = True
+
+        header_hit = False
+        header_text = ""
+        header_roi = self.get_roi("result_header")
+        header_kws = self.profile.get("result_header_keywords", [])
+        if header_roi and (btn_hit or self.scene in ("IN_MATCH", "MATCH_RESULTS")):
+            header_text = self.vision.read_text(crop_roi(frame, header_roi), preprocess_mode="default")
+            if header_text and header_kws and contains_any_keyword(header_text, header_kws, score_cutoff=80.0):
+                header_hit = True
+
+        if not (btn_hit or header_hit):
+            return False
+
+        if header_text:
+            rank_match = _RESULT_RANK_RE.search(header_text)
+            if rank_match:
+                rank_num = int(rank_match.group(1))
+                if 1 <= rank_num <= 100:
+                    self.result_placement = f"#{rank_num}"
+
+        # Populate mode/map/team from top-right summary header if not already known from the match
+        if not self.map_name:
+            info_roi = self.get_roi("result_mode_info")
+            if info_roi:
+                info_text = self.vision.read_text(crop_roi(frame, info_roi), preprocess_mode="default")
+                if not info_text:
+                    info_text = self.vision.read_text(crop_roi(frame, info_roi), preprocess_mode="bright_text")
+                if info_text:
+                    self._parse_mode_text(info_text, preserve_existing=False)
+        return True
 
     def _read_match_watermark(
         self,
@@ -540,37 +768,58 @@ class PubgMobileDetector(BaseGameDetector):
             return False
         return True
 
-    def _detect_loading(self, frame: np.ndarray) -> bool:
+    def _detect_loading_kind(self, frame: np.ndarray) -> str:
+        """Distinguish LAUNCHING (boot load), LOADING_MATCH (Ban Pan / entering match), and RETURNING_LOBBY."""
         assert self.vision is not None
         roi = self.get_roi("loading_header")
         if not roi:
-            return False
+            return ""
         crop = crop_roi(frame, roi)
 
         tmpl = self.get_template_path("loading_badge")
-        if tmpl and self.vision.match_template(crop, tmpl) > 0:
-            text = self.vision.read_text(crop, preprocess_mode="bright_text")
-            if text and not self.map_name:
-                matched_map = fuzzy_match_dict(text, self.profile.get("maps", {}), score_cutoff=84.0)
-                if matched_map:
-                    self.map_name = matched_map
-            return True
+        tmpl_hit = bool(tmpl and self.vision.match_template(crop, tmpl) > 0)
 
-        text = self.vision.read_text(crop, preprocess_mode="bright_text")
-        if not text:
-            return False
+        # 'default' reads both the left % progress and right-side Ban Pan 3.0 cleanly
+        text = self.vision.read_text(crop, preprocess_mode="default")
+        # Real loading bars are short (~20-90 chars); reject long rules/notice paragraphs (>130 chars)
+        if len(text) > 130:
+            return ""
+        ban_pan_kws = self.profile.get("ban_pan_keywords", [])
+        has_ban_pan = bool(text and ban_pan_kws and contains_any_keyword(text, ban_pan_kws, score_cutoff=86.0))
+        has_pct = bool(text and _LOADING_PCT_RE.search(text))
 
-        has_pct = bool(_LOADING_PCT_RE.search(text))
-        is_loading = has_pct or contains_any_keyword(
-            text, self.profile.get("loading_keywords", []), score_cutoff=88.0
+        if not (has_ban_pan or has_pct):
+            bright_text = self.vision.read_text(crop, preprocess_mode="bright_text")
+            if bright_text and len(bright_text) <= 130:
+                text = f"{text} {bright_text}".strip()
+                has_ban_pan = bool(ban_pan_kws and contains_any_keyword(text, ban_pan_kws, score_cutoff=86.0))
+                has_pct = bool(_LOADING_PCT_RE.search(text))
+
+        if len(text) > 130:
+            return ""
+
+        has_generic_loading = bool(
+            text and contains_any_keyword(text, self.profile.get("loading_keywords", []), score_cutoff=88.0)
         )
-        if is_loading:
-            if not self.map_name:
-                matched_map = fuzzy_match_dict(text, self.profile.get("maps", {}), score_cutoff=84.0)
-                if matched_map:
-                    self.map_name = matched_map
-            return True
-        return False
+        if not (has_ban_pan or has_pct or has_generic_loading or tmpl_hit):
+            return ""
+
+        if text and not self.map_name:
+            matched_map = fuzzy_match_dict(text, self.profile.get("maps", {}), score_cutoff=84.0)
+            if matched_map:
+                self.map_name = matched_map
+
+        # Ban Pan 3.0 ONLY scans when loading INTO a match or training grounds
+        if has_ban_pan:
+            return "LOADING_MATCH"
+        if self.scene in ("UNKNOWN", "LAUNCHING"):
+            return "LAUNCHING"
+        if self.scene in ("IN_MATCH", "MATCH_RESULTS", "RETURNING_LOBBY"):
+            return "RETURNING_LOBBY"
+        return "LOADING_MATCH"
+
+    def _detect_loading(self, frame: np.ndarray) -> bool:
+        return bool(self._detect_loading_kind(frame))
 
     def _read_lobby_details(self, frame: np.ndarray) -> None:
         assert self.vision is not None
@@ -841,19 +1090,27 @@ class PubgMobileDetector(BaseGameDetector):
         preserve_existing: bool = False,
         lock_ranked: bool = False,
     ) -> None:
+        in_lobby_like = self.scene in ("LOBBY", "MATCHMAKING")
         play_modes = self.profile.get("play_modes", {})
         if play_modes:
             matched_play = fuzzy_match_dict(text, play_modes, score_cutoff=76.0)
-            if matched_play and (self.scene == "LOBBY" or not preserve_existing or not self.play_mode):
+            if matched_play and (in_lobby_like or not preserve_existing or not self.play_mode):
                 self.play_mode = matched_play
 
         maps = self.profile.get("maps", {})
         matched_map = fuzzy_match_dict(text, maps, score_cutoff=76.0)
         prev_map = self.map_name
         map_changed = False
-        if matched_map and (self.scene == "LOBBY" or not preserve_existing or not self.map_name or self.scene != "LOADING"):
+        if matched_map and (
+            in_lobby_like
+            or not preserve_existing
+            or not self.map_name
+            or self.scene not in ("LOADING", "LOADING_MATCH", "RETURNING_LOBBY")
+        ):
             map_changed = bool(prev_map and matched_map != prev_map)
             self.map_name = matched_map
+            if self.play_mode == "Training" and matched_map != "Training Grounds":
+                self.play_mode = "Classic"
 
         # Event detection: never keep an old event stuck after changing maps in Lobby
         matched_event = self._match_themed_event(text, score_cutoff=80.0)
@@ -897,7 +1154,7 @@ class PubgMobileDetector(BaseGameDetector):
         extracted_size = self._extract_team_size_from_lobby(text, raw_lines)
         if extracted_size is not None:
             mode_name = _SIZE_TO_MODE.get(extracted_size, self.team_mode)
-            if self.scene == "LOBBY":
+            if in_lobby_like:
                 self._apply_lobby_team_mode(mode_name, extracted_size)
             else:
                 self.max_team_size = extracted_size
@@ -908,13 +1165,13 @@ class PubgMobileDetector(BaseGameDetector):
             matched_team = fuzzy_match_dict(cleaned_team_text, team_alias_map, score_cutoff=82.0)
             if matched_team:
                 size = int(team_modes[matched_team].get("max_size", 4))
-                if self.scene == "LOBBY":
+                if in_lobby_like:
                     self._apply_lobby_team_mode(matched_team, size)
                 else:
                     self.team_mode = matched_team
                     self.max_team_size = size
 
-        if self.scene == "LOBBY":
+        if in_lobby_like:
             ratio_match = _SQUAD_COUNT_RE.search(cleaned_team_text)
             if ratio_match:
                 cur_n, max_n = int(ratio_match.group(1)), int(ratio_match.group(2))
@@ -963,6 +1220,13 @@ class PubgMobileDetector(BaseGameDetector):
         scene_label = translate_pubg_scene(self.scene, self.language)
         if not scene_label:
             return translate_playing_state(self.language, device_tag)
+
+        # Transitional / browsing scenes display cleanly without stale match/map details
+        if self.scene in ("LAUNCHING", "MODE_SELECT", "RETURNING_LOBBY"):
+            return scene_label
+
+        if self.scene == "MATCH_RESULTS" and self.result_placement:
+            scene_label = f"{scene_label} ({self.result_placement})"
 
         parts: list[str] = [scene_label]
         display_play = translate_pubg_play_mode(self.play_mode, self.language) if self.play_mode else ""

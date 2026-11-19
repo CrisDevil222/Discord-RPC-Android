@@ -281,6 +281,7 @@ class VisionAndDetectorTests(unittest.TestCase):
             "",          # lobby_start_btn miss
             "",          # mode_select_sidebar default miss
             "",          # mode_select_sidebar bright miss
+            "",          # match_settings_header miss
             "Số Người Chơi 96",  # match_alive hit
             "",          # match_map_watermark bright
             "",          # match_map_watermark default
@@ -329,27 +330,32 @@ class VisionAndDetectorTests(unittest.TestCase):
         self.assertEqual(det2.perspective, "TPP")
         self.assertEqual(out_live.state, "In Lobby • Classic - Erangel - Ranked • Squad • TPP")
 
-        # Matchmaking countdown ("01:18" / "41/52") keeps LOBBY; rules popup without % does not trigger LOADING
+        # Matchmaking countdown ("01:18" / "Gần xong rồi!") enters MATCHMAKING; rules popup without % never triggers LOADING
         det3 = PubgMobileDetector(vision=fake_vision, profile_name="pubg_mobile")
         fake_vision.read_text.side_effect = [
             "01:18 Gần xong rồi!",   # lobby_start_btn matchmaking
             "",                      # next frame lobby miss
             "",                      # mode_select default
             "",                      # mode_select bright
+            "",                      # match_settings_header
             "",                      # match_alive def
             "",                      # match_alive bri
             "",                      # match_alive_alt def
             "",                      # match_alive_alt bri
             "",                      # match_map_watermark bri
             "",                      # match_map_watermark def
+            "",                      # result_action_btn def
+            "",                      # result_action_btn bri
             "Erangel Livik Mục Tiêu Đội",  # loading_header false text without Ban Pan or %
+            "",                      # loading_header bright
         ]
         fake_vision.read_lines.return_value = [("Tắt Lấp Đầy Đội | TPP 1", 0.9), ("Cổ Điển - Xếp Hạng | Livik", 0.9)]
         out_mm = det3.analyze(frame, meta)
-        self.assertEqual(det3.scene, "LOBBY")
+        self.assertEqual(det3.scene, "MATCHMAKING")
         self.assertEqual(det3.team_mode, "Solo")
+        self.assertEqual(out_mm.state, "Matchmaking • Classic - Livik - Ranked • Solo • TPP")
         out_rules = det3.analyze(frame, meta)
-        self.assertEqual(det3.scene, "LOBBY")  # stays LOBBY, never false-switches to LOADING or WOW
+        self.assertEqual(det3.scene, "MATCHMAKING")  # stays MATCHMAKING, never false-switches to LOADING or WOW
         self.assertIn("Classic - Livik - Ranked", out_rules.state)
 
     def test_pubg_detector_squad_2_player_stability_and_box_clustering(self) -> None:
@@ -410,6 +416,7 @@ class VisionAndDetectorTests(unittest.TestCase):
                     "",  # lobby_start_btn
                     "",  # mode_select default
                     "",  # mode_select bright
+                    "",  # match_settings_header
                     "Số Người Chơi 88",  # match_alive
                 ]
                 fake_vision.read_boxes.side_effect = [
@@ -467,6 +474,13 @@ class VisionAndDetectorTests(unittest.TestCase):
             "",          # match_alive bright
             "",          # match_alive_alt default
             "",          # match_alive_alt bright
+            "",          # match_countdown
+            "",          # match_assemble
+            "",          # result_action_btn default
+            "",          # result_action_btn bright
+            "",          # result_header
+            "",          # loading_header default
+            "",          # loading_header bright
             "BẮT ĐẦU",   # lobby_start_btn hit
         ]
         fake_vision.read_boxes.side_effect = None
@@ -516,6 +530,119 @@ class VisionAndDetectorTests(unittest.TestCase):
         self.assertFalse(det_future.is_themed_event)
         self.assertNotIn("Dragon Realm", out_clean.state)
         self.assertIn("Livik - Ranked", out_clean.state)
+
+    def test_pubg_detector_full_8_stage_lifecycle_en_and_vi(self) -> None:
+        """Verify all 8 lifecycle stages: Launching -> Lobby -> Mode Select -> Matchmaking -> Load Match -> In Match -> Results -> Return Lobby."""
+        frame = np.zeros((432, 960, 3), dtype=np.uint8)
+        meta = GameMetadata(package="com.vng.pubgmobile", name="PUBG Mobile VN", is_game=True, detector="pubg_mobile")
+
+        def make_vision(roi_map: dict[tuple[int, int], str], lines: list[tuple[str, float]] | None = None):
+            v = MagicMock()
+            v.match_template.return_value = 0.0
+            v.read_lines.return_value = lines or []
+            v.read_boxes.return_value = []
+
+            def _read_text(crop, preprocess_mode="default"):
+                h, w = crop.shape[:2]
+                return roi_map.get((h, w), "")
+
+            v.read_text.side_effect = _read_text
+            return v
+
+        def roi_shape(det: PubgMobileDetector, key: str) -> tuple[int, int]:
+            c = crop_roi(frame, det.get_roi(key))  # type: ignore[arg-type]
+            return c.shape[:2]
+
+        det = PubgMobileDetector(vision=None, profile_name="pubg_mobile", language="en")
+
+        # 1) LAUNCHING (Splash screen -> boot % bar without Ban Pan stays LAUNCHING)
+        det.vision = make_vision({roi_shape(det, "launch_splash"): "VNGGAMES LIGHTSPEED Starting PUBG MOBILE..."})
+        self.assertEqual(det.analyze(frame, meta).state, "Launching Game")
+        self.assertEqual(det.scene, "LAUNCHING")
+        det.language = "vi"
+        self.assertEqual(det._format_state(""), "Đang vào game")
+        det.language = "en"
+
+        det.vision = make_vision({roi_shape(det, "loading_header"): "48% 17/11/2026 13:20 (UTC+0)"})
+        self.assertEqual(det.analyze(frame, meta).state, "Launching Game")
+        self.assertEqual(det.scene, "LAUNCHING")
+
+        # 2) LOBBY
+        det.vision = make_vision(
+            {roi_shape(det, "lobby_start_btn"): "BẮT ĐẦU"},
+            lines=[("Tắt Lấp Đầy Đội | TPP 4", 0.90), ("Cổ Điển - Không Xếp Hạng | Nusa", 0.92)],
+        )
+        self.assertEqual(det.analyze(frame, meta).state, "In Lobby • Classic - Nusa - Unranked • Squad • TPP")
+        self.assertEqual(det.scene, "LOBBY")
+
+        # 3) MODE_SELECT (clean, without stale map)
+        det.vision = make_vision({roi_shape(det, "mode_select_sidebar"): "Xếp Hạng Không Xếp Hạng"})
+        self.assertEqual(det.analyze(frame, meta).state, "Selecting Map")
+        self.assertEqual(det.scene, "MODE_SELECT")
+        det.language = "vi"
+        self.assertEqual(det._format_state(""), "Đang chọn map")
+        det.language = "en"
+
+        # 4) MATCHMAKING
+        det.vision = make_vision(
+            {roi_shape(det, "lobby_start_btn"): "00:05 ĐANG GHÉP TRẬN"},
+            lines=[("Tắt Lấp Đầy Đội | TPP 4", 0.90), ("Cổ Điển - Không Xếp Hạng | Nusa", 0.92)],
+        )
+        self.assertEqual(det.analyze(frame, meta).state, "Matchmaking • Classic - Nusa - Unranked • Squad • TPP")
+        self.assertEqual(det.scene, "MATCHMAKING")
+        det.language = "vi"
+        self.assertEqual(det._format_state(""), "Đang tìm trận • Cổ Điển - Nusa - Không Xếp Hạng • Squad • TPP")
+        det.language = "en"
+
+        # 5) LOADING_MATCH (Ban Pan 3.0 + %)
+        det.vision = make_vision(
+            {roi_shape(det, "loading_header"): "50% 17/11/2026 13:22 (UTC+0) Hệ Thống An Ninh Ban Pan 3.0 đang quét"}
+        )
+        self.assertEqual(det.analyze(frame, meta).state, "Loading Match • Classic - Nusa - Unranked • Squad • TPP")
+        self.assertEqual(det.scene, "LOADING_MATCH")
+        det.language = "vi"
+        self.assertEqual(det._format_state(""), "Đang load vào trận • Cổ Điển - Nusa - Không Xếp Hạng • Squad • TPP")
+        det.language = "en"
+
+        # 6) IN_MATCH (Spawn Island countdown immediately triggers IN_MATCH)
+        det.vision = make_vision({roi_shape(det, "match_countdown"): "Trận chiến bắt đầu sau 20 giây"})
+        out_match = det.analyze(frame, meta)
+        self.assertEqual(det.scene, "IN_MATCH")
+        self.assertTrue(out_match.reset_timer)
+        self.assertEqual(out_match.state, "In Match • Classic - Nusa - Unranked • Squad • TPP")
+
+        # 7) MATCH_RESULTS (Victory #1 + Tiếp Tục)
+        det.vision = make_vision(
+            {
+                roi_shape(det, "result_action_btn"): "Tiếp Tục",
+                roi_shape(det, "result_header"): "#1 Winner Winner Chicken Dinner!",
+            }
+        )
+        self.assertEqual(det.analyze(frame, meta).state, "Match Results (#1) • Classic - Nusa - Unranked • Squad • TPP")
+        self.assertEqual(det.scene, "MATCH_RESULTS")
+        det.language = "vi"
+        self.assertEqual(det._format_state(""), "Tổng kết trận (#1) • Cổ Điển - Nusa - Không Xếp Hạng • Squad • TPP")
+        det.language = "en"
+
+        # 8) RETURNING_LOBBY (% bar WITHOUT Ban Pan after MATCH_RESULTS)
+        det.vision = make_vision({roi_shape(det, "loading_header"): "50% 17/11/2026 13:32 (UTC+0)"})
+        self.assertEqual(det.analyze(frame, meta).state, "Returning to Lobby")
+        self.assertEqual(det.scene, "RETURNING_LOBBY")
+        det.language = "vi"
+        self.assertEqual(det._format_state(""), "Đang load ra sảnh")
+        det.language = "en"
+
+        # 9) Guard: Long rules popup paragraph must NEVER false-trigger LOADING_MATCH
+        det.vision = make_vision(
+            {
+                roi_shape(det, "loading_header"): (
+                    "Nếu bạn chuẩn bị thăng hạng ở chế độ khác TPP Squad, điểm Trận Thăng Hạng sẽ được lưu lại "
+                    "và tính cùng lúc vào lần tiếp theo bạn chơi một trận thông thường trong đúng chế độ đó."
+                )
+            }
+        )
+        det.analyze(frame, meta)
+        self.assertEqual(det.scene, "RETURNING_LOBBY")
 
     def test_non_pubg_games_use_generic_playing_only(self) -> None:
         aov_meta = GameMetadata(package="com.garena.game.kgvn", name="Arena of Valor", is_game=True, detector="moba")
@@ -889,7 +1016,7 @@ class SessionControllerTests(unittest.TestCase):
         out_lobby_vi = det_vi.analyze(frame, pubg_meta)
         self.assertEqual(out_lobby_vi.state, "Ở sảnh • Cổ Điển - Erangel - Xếp Hạng • Squad • TPP")
 
-        fake_vision.read_text.side_effect = ["", "", "", "Số Người Chơi 88"]
+        fake_vision.read_text.side_effect = ["", "", "", "", "Số Người Chơi 88"]
         fake_vision.read_boxes.side_effect = [
             [("Sö ThiBäng Gid-Erangel- Xép Hang", 0.87, (0.2, 0.5, 0.98, 0.95))],
             [("Kirito", 0.85, (0.1, 0.48, 0.45, 0.54)), ("DongDoi", 0.85, (0.1, 0.59, 0.45, 0.65))],

@@ -7,7 +7,7 @@ import re
 
 APP_NAME = "Discord RPC Android"
 APP_ID = "DiscordRPCAndroid"
-APP_VERSION = "2.3.1"
+APP_VERSION = "2.3.2"
 APP_PUBLISHER = "CrisDevil222"
 GITHUB_REPO = "CrisDevil222/Discord-RPC-Android"
 EXE_ASSET_NAME = "Discord-RPC-Android.exe"
