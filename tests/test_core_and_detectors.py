@@ -1072,6 +1072,38 @@ class SessionControllerTests(unittest.TestCase):
             self.assertTrue(reloaded.display.show_device_info)
             self.assertFalse(reloaded.display.show_battery)
 
+    def test_presence_manager_promotes_game_name_to_bold_title(self) -> None:
+        from core.presence import PresenceManager, StatusDisplayType
+
+        pm = PresenceManager(client_id="123456", status_display_type="details")
+        fake_rpc = MagicMock()
+        pm._rpc = fake_rpc
+        pm._connected = True
+
+        # Multi-segment PUBG state splits cleanly under bold game name
+        pm.update(
+            details="PUBG Mobile VN",
+            state="In Lobby • Classic - Rondo - Ranked • Squad • TPP",
+            large_image="https://example.com/pubg.png",
+        )
+        sent_pubg = fake_rpc.update.call_args.kwargs
+        self.assertEqual(sent_pubg["name"], "PUBG Mobile VN")
+        self.assertEqual(sent_pubg["details"], "In Lobby")
+        self.assertEqual(sent_pubg["state"], "Classic - Rondo - Ranked • Squad • TPP")
+        if StatusDisplayType is not None:
+            self.assertEqual(sent_pubg["status_display_type"], StatusDisplayType.NAME)
+
+        # Generic single-phrase state avoids duplicate title and omits empty 3rd line
+        pm.update(
+            details="Garena Liên Quân Mobile",
+            state="Playing",
+            large_image="https://example.com/lq.png",
+        )
+        sent_lq = fake_rpc.update.call_args.kwargs
+        self.assertEqual(sent_lq["name"], "Garena Liên Quân Mobile")
+        self.assertEqual(sent_lq["details"], "Playing")
+        self.assertNotIn("state", sent_lq)
+
 
 if __name__ == "__main__":
     unittest.main()

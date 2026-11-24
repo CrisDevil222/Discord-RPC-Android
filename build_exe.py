@@ -23,7 +23,12 @@ def main() -> int:
         print("[*] Đang tải sẵn 2 model OCR nhẹ (~9.7 MB) trước khi đóng gói...")
         from core.vision import VisionEngine
 
-        VisionEngine()._get_ocr()
+        ocr = VisionEngine()._get_ocr()
+        if ocr is not None:
+            if hasattr(ocr, "_load_det_model"):
+                ocr._load_det_model()
+            if hasattr(ocr, "_load_rec_model"):
+                ocr._load_rec_model()
 
     from core.app_icon import ensure_ico_file
 

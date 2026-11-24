@@ -14,15 +14,55 @@ except ImportError:  # pragma: no cover - fallback for older pypresence
     StatusDisplayType = None
 
 
-def _resolve_status_display_type(value: str) -> Any:
+def _resolve_status_display_type(value: str, *, promoted_name: bool = False) -> Any:
     if StatusDisplayType is None:
         return None
+    key = value.strip().lower()
+    if promoted_name and key == "details":
+        return StatusDisplayType.NAME
     mapping = {
         "name": StatusDisplayType.NAME,
         "state": StatusDisplayType.STATE,
         "details": StatusDisplayType.DETAILS,
     }
-    return mapping.get(value.lower(), StatusDisplayType.DETAILS)
+    return mapping.get(key, StatusDisplayType.NAME if promoted_name else StatusDisplayType.DETAILS)
+
+
+def _format_rpc_lines(
+    *,
+    name: str,
+    details: str,
+    state: str,
+    has_party: bool = False,
+) -> tuple[str, Optional[str], Optional[str], bool]:
+    """Build `(activity_name, rpc_details, rpc_state, promoted_name)` without duplicate title lines."""
+    explicit_name = name.strip()
+    clean_details = details.strip()
+    clean_state = state.strip()
+
+    if explicit_name and explicit_name != clean_details:
+        return (
+            explicit_name[:128],
+            clean_details[:128] if clean_details else None,
+            clean_state[:128] if clean_state else None,
+            False,
+        )
+
+    activity_name = (explicit_name or clean_details or "Android Game")[:128]
+    if not clean_state:
+        return activity_name, None, None, True
+
+    if " • " in clean_state:
+        head, tail = clean_state.split(" • ", 1)
+        head = head.strip()
+        tail = tail.strip()
+        if len(head) >= 2 and len(tail) >= 2:
+            return activity_name, head[:128], tail[:128], True
+
+    if has_party:
+        return activity_name, None, clean_state[:128], True
+
+    return activity_name, clean_state[:128], None, True
 
 
 class PresenceManager:
@@ -36,6 +76,7 @@ class PresenceManager:
         min_minor_update_interval: float = 15.0,
     ) -> None:
         self.client_id = client_id
+        self._status_display_type_key = status_display_type
         self.status_display_type = _resolve_status_display_type(status_display_type)
         self.fallback_image = fallback_image
         self.min_minor_update_interval = min_minor_update_interval
@@ -78,6 +119,7 @@ class PresenceManager:
         *,
         details: str,
         state: str,
+        name: str = "",
         large_image: str = "",
         large_text: str = "",
         small_image: str = "",
@@ -91,12 +133,23 @@ class PresenceManager:
         if not self._ensure_connected():
             return False
 
+        has_party = bool(party_id and party_size and len(party_size) == 2)
+        activity_name, rpc_details, rpc_state, promoted_name = _format_rpc_lines(
+            name=name,
+            details=details,
+            state=state,
+            has_party=has_party,
+        )
+
         payload: dict[str, Any] = {
-            "details": details[:128],
-            "state": state[:128],
+            "name": activity_name,
             "large_image": large_image or self.fallback_image,
-            "large_text": (large_text or details)[:128],
+            "large_text": (large_text or activity_name)[:128],
         }
+        if rpc_details:
+            payload["details"] = rpc_details
+        if rpc_state:
+            payload["state"] = rpc_state
         if small_image:
             payload["small_image"] = small_image
         if small_text:
@@ -105,13 +158,24 @@ class PresenceManager:
             payload["large_url"] = large_url
         if start_time is not None:
             payload["start"] = int(start_time)
-        if party_id and party_size and len(party_size) == 2:
+        if has_party:
             payload["party_id"] = party_id
             payload["party_size"] = party_size
         if ActivityType is not None:
             payload["activity_type"] = ActivityType.PLAYING
-        if self.status_display_type is not None:
-            payload["status_display_type"] = self.status_display_type
+        resolved_display_type = _resolve_status_display_type(
+            self._status_display_type_key,
+            promoted_name=promoted_name,
+        )
+        if resolved_display_type is not None:
+            if (
+                StatusDisplayType is not None
+                and resolved_display_type == StatusDisplayType.STATE
+                and not rpc_state
+                and rpc_details
+            ):
+                resolved_display_type = StatusDisplayType.DETAILS
+            payload["status_display_type"] = resolved_display_type
 
         now = time.monotonic()
         if not self._is_cleared and self._last_payload == payload:
@@ -119,7 +183,7 @@ class PresenceManager:
 
         # Check whether only minor metadata (small_text/small_image) changed
         if not self._is_cleared and self._last_payload is not None:
-            major_keys = ("details", "state", "large_image", "start", "party_size")
+            major_keys = ("name", "details", "state", "large_image", "start", "party_size")
             major_changed = any(self._last_payload.get(k) != payload.get(k) for k in major_keys)
             if not major_changed and (now - self._last_update_ts) < self.min_minor_update_interval:
                 return True
