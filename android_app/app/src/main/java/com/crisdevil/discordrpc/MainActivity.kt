@@ -20,6 +20,8 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -66,6 +68,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var accountTitleTv: TextView
     private lateinit var accountStatusTv: TextView
+    private lateinit var webLoginBtn: Button
     private lateinit var setAuthBtn: Button
     private lateinit var clearAuthBtn: Button
 
@@ -104,6 +107,19 @@ class MainActivity : AppCompatActivity() {
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { _ -> }
+
+    private val discordLoginLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK && prefs.discordToken.isNotBlank()) {
+            refreshPermissionsUi()
+            Toast.makeText(this, I18n.tr(prefs.language, "account_token_saved"), Toast.LENGTH_SHORT).show()
+            if (RpcForegroundService.state.value.running) {
+                stopRpcService()
+                startRpcService(0, null)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -366,6 +382,14 @@ class MainActivity : AppCompatActivity() {
             textSize = 13.5f
             setPadding(0, dp(6), 0, dp(8))
         }
+        webLoginBtn = makeButton("", "#5865F2") {
+            discordLoginLauncher.launch(Intent(this, DiscordLoginActivity::class.java))
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(44)
+            ).apply { bottomMargin = dp(8) }
+        }
         val accBtnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -373,23 +397,29 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
-        setAuthBtn = makeButton("", "#5865F2") {
+        setAuthBtn = makeButton("", "#313338") {
             showAuthDialog()
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { rightMargin = dp(8) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(8) }
         }
         clearAuthBtn = makeButton("", "#DA373C") {
             prefs.discordToken = ""
             prefs.discordUsername = ""
+            try {
+                CookieManager.getInstance().removeAllCookies(null)
+                WebStorage.getInstance().deleteAllData()
+            } catch (_: Exception) {
+            }
             stopRpcService()
             refreshPermissionsUi()
         }.apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40))
         }
         accBtnRow.addView(setAuthBtn)
         accBtnRow.addView(clearAuthBtn)
         accCard.addView(accountTitleTv)
         accCard.addView(accountStatusTv)
+        accCard.addView(webLoginBtn)
         accCard.addView(accBtnRow)
         rootContainer.addView(accCard)
 
@@ -520,6 +550,7 @@ class MainActivity : AppCompatActivity() {
         grantUsageBtn.text = I18n.tr(l, "btn_grant_usage")
         batteryBtn.text = I18n.tr(l, "btn_unrestrict_battery")
         accountTitleTv.text = I18n.tr(l, "sec_account")
+        webLoginBtn.text = I18n.tr(l, "btn_webview_login")
         setAuthBtn.text = I18n.tr(l, "btn_paste_token")
         clearAuthBtn.text = I18n.tr(l, "btn_logout")
         settingsTitleTv.text = I18n.tr(l, "sec_settings")
@@ -608,7 +639,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (prefs.discordToken.isBlank()) {
             Toast.makeText(this, I18n.tr(l, "need_token_msg"), Toast.LENGTH_LONG).show()
-            showAuthDialog()
+            discordLoginLauncher.launch(Intent(this, DiscordLoginActivity::class.java))
             return
         }
         if (prefs.pubgVisionEnabled && !RpcForegroundService.state.value.pubgOcrActive) {
