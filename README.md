@@ -46,3 +46,14 @@ CLI options:
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 .\.venv\Scripts\python.exe build_exe.py
 ```
+
+## Standalone Android App (`android_app/` — No PC Needed)
+
+A native Kotlin Android companion (`Discord-RPC-Mobile.apk` in **Releases**) lets you broadcast live Discord Rich Presence directly from your Android phone when away from your PC:
+- **Zero-lag Foreground Game Detection** via `UsageStatsManager` + automatic Google Play Store icon resolution (`mp:external`).
+- **Optional On-Device PUBG Mobile 8-Stage OCR** powered by Google ML Kit + `MediaProjection` (off by default to preserve battery & FPS).
+- Build from source:
+  ```powershell
+  cd android_app
+  gradle assembleRelease
+  ```

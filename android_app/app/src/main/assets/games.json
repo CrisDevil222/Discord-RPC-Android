@@ -1,0 +1,74 @@
+{
+  "com.vng.pubgmobile": {
+    "name": "PUBG Mobile VN",
+    "detector": "pubg_mobile",
+    "icon": "https://play-lh.googleusercontent.com/qER3LvZc3Is2nfM_m4Tu5XpNDiGfSVkQtoJlJwVf44laptLXgEgR6-4C0iwCdwsPAPqJ_fYfL8CMXIPtzr9trQ",
+    "url": "https://play.google.com/store/apps/details?id=com.vng.pubgmobile&hl=vi&gl=vn"
+  },
+  "com.tencent.ig": {
+    "name": "PUBG Mobile",
+    "detector": "pubg_mobile",
+    "icon": "https://play-lh.googleusercontent.com/Se7jR6A5R0Mk9ClaIguf46yi2K3k32JsqKb3gAtrktIh3JwnFfxrQRmG9GLvdMpbxbMrReUOxzDkStxGxNo-5Q",
+    "url": "https://play.google.com/store/apps/details?id=com.tencent.ig&hl=vi&gl=vn"
+  },
+  "com.tencent.igfit": {
+    "name": "PUBG Mobile Flash",
+    "detector": "pubg_mobile",
+    "icon": "https://play-lh.googleusercontent.com/4qaNVoTDU9SwTGFSOlENhnKWQ44dVmdu6N6cAgg6rgXkX0Em_4xqGbs0naQqhZz2HVsKUs1jABcWPC7ByBiGvA",
+    "url": "https://play.google.com/store/apps/details?id=com.tencent.igfit&hl=vi&gl=vn"
+  },
+  "com.tencent.igceb": {
+    "name": "PUBG Mobile BETA",
+    "detector": "pubg_mobile",
+    "icon": "https://play-lh.googleusercontent.com/Se7jR6A5R0Mk9ClaIguf46yi2K3k32JsqKb3gAtrktIh3JwnFfxrQRmG9GLvdMpbxbMrReUOxzDkStxGxNo-5Q",
+    "url": "https://play.google.com/store/apps/details?id=com.tencent.ig&hl=vi&gl=vn"
+  },
+  "com.garena.game.kgvn": {
+    "name": "Garena Liên Quân Mobile",
+    "detector": "generic",
+    "icon": "https://play-lh.googleusercontent.com/RaSVrqyvomW0XcnGUjb988H66nqZ6oYb2LMsbRSl6Gxc-EXmrTntKBgrb9qAkUh_TwZgp0awRamevBls57RamA",
+    "url": "https://play.google.com/store/apps/details?id=com.garena.game.kgvn&hl=vi&gl=vn"
+  },
+  "com.levelinfinite.sgameGlobal": {
+    "name": "Honor of Kings",
+    "detector": "generic",
+    "icon": "https://play-lh.googleusercontent.com/hEm5NVeEv7UfFJaK8GZdfWe7p3DB_VvYx57qIEHbR0tMV_NToziH0Vbgd6CxLiWF-iURpAe-jsC_UGUDt0diPQ",
+    "url": "https://play.google.com/store/apps/details?id=com.levelinfinite.sgameGlobal&hl=vi&gl=vn"
+  },
+  "com.hhgame.mlbbvn": {
+    "name": "Mobile Legends: Bang Bang",
+    "detector": "generic",
+    "icon": "https://play-lh.googleusercontent.com/4HyaDSkn-UqcWLbULDikOb8uWWfCa3AIXj5O72vw-DWklfvEbEhV8AUGc-Go8K8ADnnlLr_NO-sOH7iT6utisw",
+    "url": "https://play.google.com/store/apps/details?id=com.hhgame.mlbbvn&hl=vi&gl=vn"
+  },
+  "com.vng.codmvn": {
+    "name": "Call of Duty: Mobile",
+    "detector": "generic",
+    "icon": "https://play-lh.googleusercontent.com/WjmhBCgsLeWFRuNOF3TbKXVqXPuFkFNZH0K_EIzsxeIuxDskDUwDHLRR2Lk13DZhg21XhJd_bWR6U4usInF3NQ",
+    "url": "https://play.google.com/store/apps/details?id=com.vng.codmvn&hl=vi&gl=vn"
+  },
+  "com.HoYoverse.Nap": {
+    "name": "Zenless Zone Zero",
+    "detector": "generic",
+    "icon": "https://play-lh.googleusercontent.com/N8j-t_IXvDvqFzN3U_19OJPIyAHHgljwVa7TMyCYpdRXRykalU3HKq9u9oPnzDXEkUOX1yyuX16yuWNDrUC_Uw",
+    "url": "https://play.google.com/store/apps/details?id=com.HoYoverse.Nap&hl=vi&gl=vn"
+  },
+  "com.gameloft.android.ANMP.GloftA9HM": {
+    "name": "Asphalt Legends",
+    "detector": "generic",
+    "icon": "https://play-lh.googleusercontent.com/53ngsanoIl6vcppIwZD2LGMcjT9j5beVN_GakLncwrIr7WjTXYs6lnaSef-zlKmWr2NaaoSmMs1qQjtyXgLnSiw",
+    "url": "https://play.google.com/store/apps/details?id=com.gameloft.android.ANMP.GloftA9HM&hl=vi&gl=vn"
+  },
+  "com.vng.cfm": {
+    "name": "Crossfire: Legends",
+    "detector": "generic",
+    "icon": "",
+    "url": ""
+  },
+  "com.tencent.tmgp.cf": {
+    "name": "Crossfire Mobile",
+    "detector": "generic",
+    "icon": "",
+    "url": ""
+  }
+}
