@@ -1104,6 +1104,19 @@ class SessionControllerTests(unittest.TestCase):
         self.assertEqual(sent_lq["details"], "Playing")
         self.assertNotIn("state", sent_lq)
 
+    def test_phoenix_rust_ipc_discovery_skips_broken_exists_probe(self) -> None:
+        from core.presence import _iter_discord_ipc_candidates
+
+        fake_entry_1 = MagicMock()
+        fake_entry_1.name = "discord-ipc-2"
+        fake_entry_0 = MagicMock()
+        fake_entry_0.name = "discord-ipc-0"
+        with patch("core.presence.sys.platform", "win32"), patch(
+            "core.presence.os.scandir", return_value=[fake_entry_1, fake_entry_0]
+        ), patch("core.presence.os.path.exists", return_value=False):
+            pipes = _iter_discord_ipc_candidates()
+            self.assertEqual(pipes, [r"\\.\pipe\discord-ipc-0", r"\\.\pipe\discord-ipc-2"])
+
 
 if __name__ == "__main__":
     unittest.main()

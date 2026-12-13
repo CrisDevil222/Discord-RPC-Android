@@ -2,16 +2,126 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import os
+import struct
+import sys
 import time
 from typing import Any, Optional
 
 from pypresence import Presence
+from pypresence.exceptions import DiscordError, DiscordNotFound, InvalidID
 
 try:
     from pypresence.types import ActivityType, StatusDisplayType
 except ImportError:  # pragma: no cover - fallback for older pypresence
     ActivityType = None
     StatusDisplayType = None
+
+
+def _iter_discord_ipc_candidates(pipe: Optional[int] = None) -> list[str]:
+    """Discover Discord IPC pipe paths for both classic Electron and Phoenix (Rust) clients.
+
+    Discord Phoenix's Rust NamedPipeServer rejects `os.path.exists()` (`False`) and read-only
+    `open(path, 'r')` (`OSError 22`), which causes stock `pypresence.utils.get_ipc_path()` to fail.
+    """
+    if sys.platform == "win32":
+        if pipe is not None:
+            return [rf"\\.\pipe\discord-ipc-{pipe}"]
+        discovered: list[str] = []
+        try:
+            for entry in os.scandir(r"\\?\pipe"):
+                if entry.name.startswith("discord-ipc-"):
+                    discovered.append(rf"\\.\pipe\{entry.name}")
+        except OSError:
+            pass
+        if discovered:
+            discovered.sort(
+                key=lambda p: int(p.rsplit("-", 1)[-1]) if p.rsplit("-", 1)[-1].isdigit() else 99
+            )
+            return discovered
+        return [rf"\\.\pipe\discord-ipc-{i}" for i in range(10)]
+
+    from pypresence.utils import get_ipc_path
+
+    found = get_ipc_path(pipe)
+    return [found] if found else []
+
+
+class _PhoenixCompatiblePresence(Presence):
+    """Presence client with direct duplex pipe handshake for Discord Phoenix (Rust) and Electron."""
+
+    def _close_writer_quietly(self) -> None:
+        if self.sock_writer is not None:
+            try:
+                self.sock_writer.close()
+            except Exception:
+                pass
+        self.sock_writer = None
+        self.sock_reader = None
+
+    async def handshake(self) -> None:
+        candidates = _iter_discord_ipc_candidates(self.pipe)
+        if not candidates:
+            raise DiscordNotFound
+
+        last_err: Optional[Exception] = None
+        for ipc_path in candidates:
+            self._close_writer_quietly()
+            try:
+                await asyncio.wait_for(self.create_reader_writer(ipc_path), timeout=3.0)
+                self.send_data(0, {"v": 1, "client_id": self.client_id})
+                assert self.sock_reader is not None
+                preamble = await asyncio.wait_for(self.sock_reader.read(8), timeout=4.0)
+                if len(preamble) < 8:
+                    continue
+                _, length = struct.unpack("<ii", preamble[:8])
+                raw = await asyncio.wait_for(self.sock_reader.read(length), timeout=4.0)
+                data = json.loads(raw.decode("utf-8"))
+                if "code" in data:
+                    if data.get("message") == "Invalid Client ID":
+                        raise InvalidID
+                    raise DiscordError(data["code"], data.get("message", "Discord IPC error"))
+                if self._events_on:
+                    self.sock_reader.feed_data = self.on_event
+                return
+            except (InvalidID, DiscordError):
+                self._close_writer_quietly()
+                raise
+            except Exception as exc:
+                last_err = exc
+                self._close_writer_quietly()
+                continue
+
+        if last_err is not None:
+            raise DiscordNotFound from last_err
+        raise DiscordNotFound
+
+    def close(self) -> None:
+        try:
+            if self.sock_writer is not None:
+                try:
+                    self.send_data(2, {"v": 1, "client_id": self.client_id})
+                except Exception:
+                    pass
+                try:
+                    self.sock_writer.close()
+                except Exception:
+                    pass
+                if sys.platform == "win32":
+                    try:
+                        self.sock_writer._call_connection_lost(None)
+                    except Exception:
+                        pass
+        finally:
+            self.sock_writer = None
+            self.sock_reader = None
+            try:
+                if self.loop is not None and not self.loop.is_closed():
+                    self.loop.close()
+            except Exception:
+                pass
 
 
 def _resolve_status_display_type(value: str, *, promoted_name: bool = False) -> Any:
@@ -87,10 +197,10 @@ class PresenceManager:
         self._is_cleared = True
 
     def connect(self) -> bool:
-        """Connect to the local Discord Desktop client via IPC."""
+        """Connect to the local Discord Desktop client (Electron or Rust Phoenix) via IPC."""
         try:
             self.close()
-            self._rpc = Presence(self.client_id)
+            self._rpc = _PhoenixCompatiblePresence(self.client_id)
             self._rpc.connect()
             self._connected = True
             return True

@@ -13,6 +13,7 @@ Displays live Discord Rich Presence for Android games from your PC over USB or W
   - Adaptive intervals: slows OCR to 6s once a match is settled, slows ADB polling to 4s when idle/screen-off, and pauses GUI redraws while minimized to the System Tray.
   - 3 built-in CPU presets: **Eco CPU** (1 thread), **Balanced** (2 threads — default), and **Fast** (3 threads).
 - **Native Windows App Experience (`gui.py`, `core/windows_app.py`, `core/updater.py`):**
+  - Full compatibility with both **Discord Phoenix (Rust / GPUI)** and classic Electron Discord Desktop clients.
   - 1-click **Install to Windows** (`%LOCALAPPDATA%\Programs\DiscordRPCAndroid`, Start Menu & Desktop shortcuts, Windows Installed Apps entry, and Uninstall).
   - **Launch with Windows**, **Start Minimized to Tray (`--minimized`)**, and **Single-Instance** lock.
   - Built-in **Auto-Updater** via GitHub Releases (supports both public and private repos via `gh` CLI or optional GitHub Token).
