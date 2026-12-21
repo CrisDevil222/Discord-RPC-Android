@@ -1,4 +1,4 @@
-# Discord RPC Android (`v3.0.0`)
+# Discord RPC Android (`v3.0.1`)
 
 **Discord RPC Android** là ứng dụng giúp hiển thị trạng thái **Đang chơi game Android (Discord Rich Presence)** trực tiếp lên hồ sơ Discord của bạn theo thời gian thực — kèm **tên game in đậm, ảnh icon chính thức từ Google Play, bộ đếm thời gian chơi** và đặc biệt là **nhận diện chi tiết từng giai đoạn trận đấu cho PUBG Mobile**.
 

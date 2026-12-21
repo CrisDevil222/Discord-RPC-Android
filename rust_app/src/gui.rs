@@ -6,7 +6,9 @@ use crate::i18n::{normalize_language, preset_key_to_label, tr};
 use crate::metadata::MetadataResolver;
 use crate::ocr::VisionEngine;
 use crate::presence::PresenceManager;
-use crate::screen_grabber::{find_scrcpy_executable, ScreenGrabber};
+use crate::screen_grabber::{
+    find_scrcpy_executable, kill_any_managed_scrcpy, ScreenGrabber,
+};
 use crate::session::{RpcSessionController, SessionStatePayload};
 use crate::updater::{
     check_for_updates, download_update_asset, launch_self_update_helper, UpdateInfo,
@@ -22,17 +24,24 @@ use eframe::egui::{
     TextureHandle, TextureOptions, Vec2, ViewportCommand,
 };
 use sha1_smol::Sha1;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon as TrayIconImage, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, TRUE};
+use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    DestroyWindow, EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+    SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+};
 
 const BG_DARKEST: Color32 = Color32::from_rgb(17, 18, 20);
 const BG_SIDEBAR: Color32 = Color32::from_rgb(30, 31, 34);
@@ -162,6 +171,324 @@ fn setup_vietnamese_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+struct TrayUiHolder {
+    tray_icon: Option<TrayIcon>,
+    item_open: MenuItem,
+    item_toggle: MenuItem,
+    item_quit: MenuItem,
+}
+
+thread_local! {
+    static TRAY_UI_HOLDER: RefCell<Option<TrayUiHolder>> = const { RefCell::new(None) };
+}
+
+fn drop_tray_icon_now() {
+    let _ = TRAY_UI_HOLDER.try_with(|cell| {
+        if let Ok(mut guard) = cell.try_borrow_mut() {
+            if let Some(mut holder) = guard.take() {
+                drop(holder.tray_icon.take());
+            }
+        }
+    });
+}
+
+fn refresh_tray_menu_labels(lang: &str) {
+    let _ = TRAY_UI_HOLDER.try_with(|cell| {
+        if let Ok(guard) = cell.try_borrow() {
+            if let Some(holder) = guard.as_ref() {
+                holder.item_open.set_text(tr(lang, "tray_open"));
+                holder.item_toggle.set_text(tr(lang, "tray_toggle"));
+                holder.item_quit.set_text(tr(lang, "tray_quit"));
+            }
+        }
+    });
+}
+
+struct FindMainHwndCtx {
+    pid: u32,
+    found: HWND,
+}
+
+unsafe extern "system" fn find_own_main_hwnd_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let ctx = &mut *(lparam as *mut FindMainHwndCtx);
+    let mut win_pid = 0u32;
+    GetWindowThreadProcessId(hwnd, &mut win_pid);
+    if win_pid != ctx.pid {
+        return TRUE;
+    }
+    let len = GetWindowTextLengthW(hwnd);
+    if len <= 0 {
+        return TRUE;
+    }
+    let mut buf = vec![0u16; (len + 1) as usize];
+    let copied = GetWindowTextW(hwnd, buf.as_mut_ptr(), len + 1);
+    if copied > 0 {
+        let title = String::from_utf16_lossy(&buf[..copied as usize]);
+        if title.starts_with(APP_NAME) {
+            ctx.found = hwnd;
+            return 0;
+        }
+    }
+    TRUE
+}
+
+fn resolve_main_hwnd(cache: &AtomicIsize) -> HWND {
+    let cached = cache.load(Ordering::SeqCst);
+    if cached != 0 {
+        return cached as HWND;
+    }
+    let mut search = FindMainHwndCtx {
+        pid: unsafe { GetCurrentProcessId() },
+        found: std::ptr::null_mut(),
+    };
+    unsafe {
+        EnumWindows(
+            Some(find_own_main_hwnd_cb),
+            &mut search as *mut _ as LPARAM,
+        );
+    }
+    if !search.found.is_null() {
+        cache.store(search.found as isize, Ordering::SeqCst);
+    }
+    search.found
+}
+
+fn hide_main_window(cache: &AtomicIsize, ctx: &egui::Context) {
+    let hwnd = resolve_main_hwnd(cache);
+    if !hwnd.is_null() {
+        unsafe {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+    ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+}
+
+fn show_and_focus_main_window(cache: &AtomicIsize, ctx: &egui::Context) {
+    let hwnd = resolve_main_hwnd(cache);
+    if !hwnd.is_null() {
+        unsafe {
+            ShowWindow(hwnd, SW_SHOW);
+            ShowWindow(hwnd, SW_RESTORE);
+            SetForegroundWindow(hwnd);
+        }
+    }
+    ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+    ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+    ctx.send_viewport_cmd(ViewportCommand::Focus);
+    ctx.request_repaint();
+}
+
+#[derive(Clone)]
+struct RpcEngineControl {
+    shared: Arc<Mutex<SharedWorkerState>>,
+    stop_flag: Arc<AtomicBool>,
+    worker_handle: Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
+    live_config: Arc<Mutex<AppConfig>>,
+}
+
+impl RpcEngineControl {
+    fn start(&self, ctx: &egui::Context) {
+        if let Ok(mut slot) = self.worker_handle.lock() {
+            if let Some(existing) = slot.as_ref() {
+                if !existing.is_finished() {
+                    return;
+                }
+            }
+            let _ = slot.take();
+
+            self.stop_flag.store(false, Ordering::SeqCst);
+            let stop = Arc::clone(&self.stop_flag);
+            let shared = Arc::clone(&self.shared);
+            let cfg = self
+                .live_config
+                .lock()
+                .map(|c| c.clone())
+                .unwrap_or_default();
+            let egui_ctx = ctx.clone();
+
+            if let Ok(mut st) = shared.lock() {
+                st.running = true;
+                st.push_log(format!(
+                    "[*] Started Rust RPC (lang={}, mode={}, cpu={}, {} OCR threads, scrcpy {}fps)",
+                    cfg.language,
+                    cfg.connection_mode,
+                    cfg.performance.preset,
+                    cfg.performance.ocr_threads,
+                    cfg.vision.scrcpy.max_fps
+                ));
+            }
+
+            *slot = Some(std::thread::spawn(move || {
+                let adb = match AdbClient::new(
+                    &cfg.adb_path,
+                    &cfg.connection_mode,
+                    &cfg.phone_ip,
+                    cfg.phone_port,
+                ) {
+                    Ok(a) => a,
+                    Err(e) => {
+                        if let Ok(mut st) = shared.lock() {
+                            st.running = false;
+                            st.state.error = e.clone();
+                            st.push_log(format!("[!] {}", e));
+                        }
+                        egui_ctx.request_repaint();
+                        return;
+                    }
+                };
+
+                let registry = GameRegistry::new(None);
+                let resolver = MetadataResolver::new(
+                    registry,
+                    cfg.auto_detect_games,
+                    &cfg.play_store_country,
+                    &cfg.play_store_lang,
+                    None,
+                );
+                let mut presence = PresenceManager::new(
+                    &cfg.client_id,
+                    &cfg.display.status_display_type,
+                    &cfg.display.fallback_image,
+                );
+                if presence.connect() {
+                    if let Ok(mut st) = shared.lock() {
+                        st.push_log("[+] Connected to Discord Desktop IPC (Phoenix / Electron)!");
+                    }
+                } else if let Ok(mut st) = shared.lock() {
+                    st.push_log("[!] Waiting for Discord Desktop (will auto-reconnect).");
+                }
+
+                let vision = if cfg.vision.enabled {
+                    Some(VisionEngine::new(cfg.performance.ocr_threads))
+                } else {
+                    None
+                };
+                let grabber = ScreenGrabber::new(
+                    &cfg.vision.scrcpy.mode,
+                    &cfg.vision.scrcpy.path,
+                    &cfg.vision.scrcpy.window_title,
+                    cfg.vision.scrcpy.auto_launch,
+                    cfg.vision.scrcpy.hidden,
+                    cfg.vision.scrcpy.max_size,
+                    cfg.vision.scrcpy.max_fps,
+                    &cfg.vision.scrcpy.bitrate,
+                    cfg.performance.low_priority_process,
+                );
+
+                let mut controller =
+                    RpcSessionController::new(cfg, adb, resolver, presence, vision, grabber);
+
+                while !stop.load(Ordering::SeqCst) {
+                    let mut cycle_logs = Vec::new();
+                    let snapshot_payload = controller.tick(|line| cycle_logs.push(line));
+
+                    if let Ok(mut st) = shared.lock() {
+                        for l in cycle_logs {
+                            st.push_log(l);
+                        }
+                        st.state = snapshot_payload;
+                    }
+                    egui_ctx.request_repaint();
+
+                    let total_wait = controller.recommended_sleep();
+                    let mut waited = Duration::ZERO;
+                    while waited < total_wait && !stop.load(Ordering::SeqCst) {
+                        let step = Duration::from_millis(100);
+                        std::thread::sleep(step);
+                        waited += step;
+                    }
+                }
+
+                controller.shutdown();
+                if let Ok(mut st) = shared.lock() {
+                    st.running = false;
+                    st.state = SessionStatePayload::default();
+                    st.push_log("[*] Stopped Discord RPC.");
+                }
+                egui_ctx.request_repaint();
+            }));
+        }
+    }
+
+    fn stop(&self) {
+        self.stop_flag.store(true, Ordering::SeqCst);
+        if let Ok(mut slot) = self.worker_handle.lock() {
+            if let Some(h) = slot.take() {
+                std::thread::spawn(move || {
+                    let _ = h.join();
+                });
+            }
+        }
+        if let Ok(mut st) = self.shared.lock() {
+            st.running = false;
+        }
+    }
+
+    fn toggle(&self, ctx: &egui::Context) {
+        let is_running = self.shared.lock().map(|s| s.running).unwrap_or(false);
+        if is_running {
+            self.stop();
+        } else {
+            self.start(ctx);
+        }
+    }
+
+    fn restart_if_running(&self, ctx: &egui::Context) {
+        let was_running = self.shared.lock().map(|s| s.running).unwrap_or(false);
+        if was_running {
+            self.stop_flag.store(true, Ordering::SeqCst);
+            if let Ok(mut slot) = self.worker_handle.lock() {
+                if let Some(h) = slot.take() {
+                    let _ = h.join();
+                }
+            }
+            self.start(ctx);
+        }
+    }
+}
+
+fn trigger_clean_exit(
+    quitting: &Arc<AtomicBool>,
+    engine: &RpcEngineControl,
+    hwnd_cache: &Arc<AtomicIsize>,
+) {
+    if quitting.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    engine.stop_flag.store(true, Ordering::SeqCst);
+    drop_tray_icon_now();
+
+    let hwnd = resolve_main_hwnd(hwnd_cache);
+    if !hwnd.is_null() {
+        unsafe {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+
+    let worker_slot = Arc::clone(&engine.worker_handle);
+    std::thread::spawn(move || {
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_millis(850) {
+            let finished = worker_slot
+                .lock()
+                .map(|g| g.as_ref().map(|h| h.is_finished()).unwrap_or(true))
+                .unwrap_or(true);
+            if finished {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        kill_any_managed_scrcpy();
+        std::process::exit(0);
+    });
+
+    if !hwnd.is_null() {
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+}
+
 struct DiscordRpcGui {
     config_path: Option<PathBuf>,
     config: AppConfig,
@@ -176,21 +503,16 @@ struct DiscordRpcGui {
 
     active_tab: Tab,
     games_search: String,
-    in_tray: bool,
-    quitting: bool,
+    in_tray: Arc<AtomicBool>,
+    quitting: Arc<AtomicBool>,
+    hwnd_cache: Arc<AtomicIsize>,
 
     shared: Arc<Mutex<SharedWorkerState>>,
-    stop_flag: Arc<AtomicBool>,
-    worker_handle: Option<std::thread::JoinHandle<()>>,
+    engine: RpcEngineControl,
 
     brand_tex: TextureHandle,
     game_textures: HashMap<String, TextureHandle>,
     pending_icons: Arc<Mutex<HashMap<String, Option<(Vec<u8>, u32, u32)>>>>,
-
-    _tray_icon: Option<TrayIcon>,
-    tray_id_open: MenuId,
-    tray_id_toggle: MenuId,
-    tray_id_quit: MenuId,
 }
 
 impl DiscordRpcGui {
@@ -230,8 +552,63 @@ impl DiscordRpcGui {
                     .ok()
             });
 
+        TRAY_UI_HOLDER.with(|cell| {
+            *cell.borrow_mut() = Some(TrayUiHolder {
+                tray_icon,
+                item_open,
+                item_toggle,
+                item_quit,
+            });
+        });
+
         let shared = Arc::new(Mutex::new(SharedWorkerState::default()));
-        let mut gui = Self {
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let worker_handle = Arc::new(Mutex::new(None));
+        let live_config = Arc::new(Mutex::new(cfg.clone()));
+        let engine = RpcEngineControl {
+            shared: Arc::clone(&shared),
+            stop_flag,
+            worker_handle,
+            live_config,
+        };
+
+        let in_tray = Arc::new(AtomicBool::new(start_minimized));
+        let quitting = Arc::new(AtomicBool::new(false));
+        let hwnd_cache = Arc::new(AtomicIsize::new(0));
+        let _ = resolve_main_hwnd(&hwnd_cache);
+
+        // Register direct Win32 tray callbacks so Open / Start-Stop / Quit work immediately
+        // even while the eframe HWND is hidden in the System Tray (when RedrawRequested is paused).
+        {
+            let in_tray_cb = Arc::clone(&in_tray);
+            let hwnd_cb = Arc::clone(&hwnd_cache);
+            let ctx_cb = cc.egui_ctx.clone();
+            TrayIconEvent::set_event_handler(Some(move |ev: TrayIconEvent| {
+                if let TrayIconEvent::DoubleClick { .. } = ev {
+                    in_tray_cb.store(false, Ordering::SeqCst);
+                    show_and_focus_main_window(&hwnd_cb, &ctx_cb);
+                }
+            }));
+        }
+        {
+            let in_tray_cb = Arc::clone(&in_tray);
+            let quitting_cb = Arc::clone(&quitting);
+            let hwnd_cb = Arc::clone(&hwnd_cache);
+            let engine_cb = engine.clone();
+            let ctx_cb = cc.egui_ctx.clone();
+            MenuEvent::set_event_handler(Some(move |ev: MenuEvent| {
+                if ev.id == tray_id_open {
+                    in_tray_cb.store(false, Ordering::SeqCst);
+                    show_and_focus_main_window(&hwnd_cb, &ctx_cb);
+                } else if ev.id == tray_id_toggle {
+                    engine_cb.toggle(&ctx_cb);
+                } else if ev.id == tray_id_quit {
+                    trigger_clean_exit(&quitting_cb, &engine_cb, &hwnd_cb);
+                }
+            }));
+        }
+
+        let gui = Self {
             config_path,
             form: cfg.clone(),
             form_phone_port: cfg.phone_port.to_string(),
@@ -244,18 +621,14 @@ impl DiscordRpcGui {
             toast_msg: String::new(),
             active_tab: Tab::Overview,
             games_search: String::new(),
-            in_tray: start_minimized,
-            quitting: false,
+            in_tray,
+            quitting,
+            hwnd_cache,
             shared,
-            stop_flag: Arc::new(AtomicBool::new(false)),
-            worker_handle: None,
+            engine,
             brand_tex,
             game_textures: HashMap::new(),
             pending_icons: Arc::new(Mutex::new(HashMap::new())),
-            _tray_icon: tray_icon,
-            tray_id_open,
-            tray_id_toggle,
-            tray_id_quit,
         };
 
         gui.rescan_games_async();
@@ -280,149 +653,25 @@ impl DiscordRpcGui {
             format!("{:.1}", self.config.performance.idle_check_interval_sec);
     }
 
-    fn start_rpc(&mut self, ctx: &egui::Context) {
-        if self.worker_handle.is_some() {
-            return;
-        }
-        self.stop_flag.store(false, Ordering::SeqCst);
-        let stop = Arc::clone(&self.stop_flag);
-        let shared = Arc::clone(&self.shared);
-        let cfg = self.config.clone();
-        let egui_ctx = ctx.clone();
-
-        if let Ok(mut st) = shared.lock() {
-            st.running = true;
-            st.push_log(format!(
-                "[*] Started Rust RPC (lang={}, mode={}, cpu={}, {} OCR threads, scrcpy {}fps)",
-                cfg.language,
-                cfg.connection_mode,
-                cfg.performance.preset,
-                cfg.performance.ocr_threads,
-                cfg.vision.scrcpy.max_fps
-            ));
-        }
-
-        self.worker_handle = Some(std::thread::spawn(move || {
-            let adb = match AdbClient::new(
-                &cfg.adb_path,
-                &cfg.connection_mode,
-                &cfg.phone_ip,
-                cfg.phone_port,
-            ) {
-                Ok(a) => a,
-                Err(e) => {
-                    if let Ok(mut st) = shared.lock() {
-                        st.running = false;
-                        st.state.error = e.clone();
-                        st.push_log(format!("[!] {}", e));
-                    }
-                    egui_ctx.request_repaint();
-                    return;
-                }
-            };
-
-            let registry = GameRegistry::new(None);
-            let resolver = MetadataResolver::new(
-                registry,
-                cfg.auto_detect_games,
-                &cfg.play_store_country,
-                &cfg.play_store_lang,
-                None,
-            );
-            let mut presence = PresenceManager::new(
-                &cfg.client_id,
-                &cfg.display.status_display_type,
-                &cfg.display.fallback_image,
-            );
-            if presence.connect() {
-                if let Ok(mut st) = shared.lock() {
-                    st.push_log("[+] Connected to Discord Desktop IPC (Phoenix / Electron)!");
-                }
-            } else if let Ok(mut st) = shared.lock() {
-                st.push_log("[!] Waiting for Discord Desktop (will auto-reconnect).");
-            }
-
-            let vision = if cfg.vision.enabled {
-                Some(VisionEngine::new(cfg.performance.ocr_threads))
-            } else {
-                None
-            };
-            let grabber = ScreenGrabber::new(
-                &cfg.vision.scrcpy.mode,
-                &cfg.vision.scrcpy.path,
-                &cfg.vision.scrcpy.window_title,
-                cfg.vision.scrcpy.auto_launch,
-                cfg.vision.scrcpy.hidden,
-                cfg.vision.scrcpy.max_size,
-                cfg.vision.scrcpy.max_fps,
-                &cfg.vision.scrcpy.bitrate,
-                cfg.performance.low_priority_process,
-            );
-
-            let mut controller =
-                RpcSessionController::new(cfg, adb, resolver, presence, vision, grabber);
-
-            while !stop.load(Ordering::SeqCst) {
-                let mut cycle_logs = Vec::new();
-                let snapshot_payload = controller.tick(|line| cycle_logs.push(line));
-
-                if let Ok(mut st) = shared.lock() {
-                    for l in cycle_logs {
-                        st.push_log(l);
-                    }
-                    st.state = snapshot_payload;
-                }
-                egui_ctx.request_repaint();
-
-                let total_wait = controller.recommended_sleep();
-                let mut waited = Duration::ZERO;
-                while waited < total_wait && !stop.load(Ordering::SeqCst) {
-                    let step = Duration::from_millis(120);
-                    std::thread::sleep(step);
-                    waited += step;
-                }
-            }
-
-            controller.shutdown();
-            if let Ok(mut st) = shared.lock() {
-                st.running = false;
-                st.state = SessionStatePayload::default();
-                st.push_log("[*] Stopped Discord RPC.");
-            }
-            egui_ctx.request_repaint();
-        }));
-    }
-
-    fn stop_rpc(&mut self) {
-        self.stop_flag.store(true, Ordering::SeqCst);
-        if let Some(h) = self.worker_handle.take() {
-            std::thread::spawn(move || {
-                let _ = h.join();
-            });
-        }
-        if let Ok(mut st) = self.shared.lock() {
-            st.running = false;
+    fn push_live_config(&self) {
+        if let Ok(mut lc) = self.engine.live_config.lock() {
+            *lc = self.config.clone();
         }
     }
 
-    fn toggle_rpc(&mut self, ctx: &egui::Context) {
-        let is_running = self.shared.lock().map(|s| s.running).unwrap_or(false);
-        if is_running {
-            self.stop_rpc();
-        } else {
-            self.start_rpc(ctx);
-        }
+    fn start_rpc(&self, ctx: &egui::Context) {
+        self.push_live_config();
+        self.engine.start(ctx);
     }
 
-    fn restart_rpc_if_running(&mut self, ctx: &egui::Context) {
-        let was_running = self.shared.lock().map(|s| s.running).unwrap_or(false);
-        if was_running {
-            self.stop_flag.store(true, Ordering::SeqCst);
-            if let Some(h) = self.worker_handle.take() {
-                let _ = h.join();
-            }
-            self.start_rpc(ctx);
-        }
+    fn toggle_rpc(&self, ctx: &egui::Context) {
+        self.push_live_config();
+        self.engine.toggle(ctx);
+    }
+
+    fn restart_rpc_if_running(&self, ctx: &egui::Context) {
+        self.push_live_config();
+        self.engine.restart_if_running(ctx);
     }
 
     fn rescan_games_async(&self) {
@@ -644,35 +893,17 @@ impl DiscordRpcGui {
             .creation_flags(0x0800_0000);
         let _ = cmd.spawn();
     }
-
-    fn handle_tray_events(&mut self, ctx: &egui::Context) {
-        while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
-            if let TrayIconEvent::DoubleClick { .. } = ev {
-                self.in_tray = false;
-                ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-                ctx.send_viewport_cmd(ViewportCommand::Focus);
-            }
-        }
-
-        while let Ok(ev) = MenuEvent::receiver().try_recv() {
-            if ev.id == self.tray_id_open {
-                self.in_tray = false;
-                ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-                ctx.send_viewport_cmd(ViewportCommand::Focus);
-            } else if ev.id == self.tray_id_toggle {
-                self.toggle_rpc(ctx);
-            } else if ev.id == self.tray_id_quit {
-                self.quitting = true;
-                self.stop_rpc();
-                ctx.send_viewport_cmd(ViewportCommand::Close);
-            }
-        }
-    }
 }
 
 impl eframe::App for DiscordRpcGui {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.engine.stop_flag.store(true, Ordering::SeqCst);
+        drop_tray_icon_now();
+        kill_any_managed_scrcpy();
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.handle_tray_events(ctx);
+        let _ = resolve_main_hwnd(&self.hwnd_cache);
 
         // Self-update relaunch check
         if let Some(new_exe) = self
@@ -683,22 +914,20 @@ impl eframe::App for DiscordRpcGui {
         {
             if let Ok(cur_exe) = env::current_exe() {
                 if launch_self_update_helper(&new_exe, &cur_exe) {
-                    self.quitting = true;
-                    self.stop_rpc();
-                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                    trigger_clean_exit(&self.quitting, &self.engine, &self.hwnd_cache);
                     return;
                 }
             }
         }
 
-        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting.load(Ordering::SeqCst) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.in_tray = true;
-            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            self.in_tray.store(true, Ordering::SeqCst);
+            hide_main_window(&self.hwnd_cache, ctx);
+            return;
         }
 
-        if self.in_tray {
-            ctx.request_repaint_after(Duration::from_millis(500));
+        if self.in_tray.load(Ordering::SeqCst) {
             return;
         }
         ctx.request_repaint_after(Duration::from_secs(1));
@@ -802,8 +1031,8 @@ impl eframe::App for DiscordRpcGui {
                             )
                             .clicked()
                         {
-                            self.in_tray = true;
-                            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+                            self.in_tray.store(true, Ordering::SeqCst);
+                            hide_main_window(&self.hwnd_cache, ctx);
                         }
                     });
 
@@ -913,6 +1142,7 @@ impl eframe::App for DiscordRpcGui {
                             {
                                 self.config.language = code.to_string();
                                 self.form.language = code.to_string();
+                                refresh_tray_menu_labels(&self.config.language);
                                 let _ = save_config(&self.config, self.config_path.as_deref());
                                 self.restart_rpc_if_running(ctx);
                             }

@@ -6,6 +6,7 @@ use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM, RECT, TRUE};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -13,7 +14,8 @@ use windows_sys::Win32::Graphics::Gdi::{
     DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDIBits, GetWindowDC, HDC, ReleaseDC, SelectObject,
 };
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    QueryFullProcessImageNameW, TerminateProcess,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetClassNameW, GetClientRect, GetSystemMetrics, GetWindowLongW,
@@ -33,6 +35,20 @@ const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
 const PW_CLIENTONLY: u32 = 0x0000_0001;
 const PW_RENDERFULLCONTENT: u32 = 0x0000_0002;
 const HIDDEN_WINDOW_TITLE: &str = "_DiscordRPC_ScreenGrab";
+static MANAGED_SCRCPY_PID: AtomicU32 = AtomicU32::new(0);
+
+pub fn kill_any_managed_scrcpy() {
+    let pid = MANAGED_SCRCPY_PID.swap(0, Ordering::SeqCst);
+    if pid != 0 {
+        unsafe {
+            let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if !handle.is_null() {
+                let _ = TerminateProcess(handle, 0);
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
+}
 
 pub fn find_scrcpy_executable(configured_path: &str) -> Option<String> {
     if !configured_path.trim().is_empty() && Path::new(configured_path.trim()).is_file() {
@@ -558,6 +574,9 @@ impl ScreenGrabber {
 
         match cmd.spawn() {
             Ok(child) => {
+                if self.hidden {
+                    MANAGED_SCRCPY_PID.store(child.id(), Ordering::SeqCst);
+                }
                 self.scrcpy_proc = Some(child);
                 self.proc_is_hidden = self.hidden;
                 let suffix = if self.hidden {
@@ -630,6 +649,7 @@ impl ScreenGrabber {
 
     pub fn stop_managed(&mut self, mut log: impl FnMut(String)) {
         if self.proc_is_hidden {
+            MANAGED_SCRCPY_PID.store(0, Ordering::SeqCst);
             if let Some(mut child) = self.scrcpy_proc.take() {
                 if let Ok(None) = child.try_wait() {
                     let _ = child.kill();
@@ -647,6 +667,7 @@ impl ScreenGrabber {
     }
 
     pub fn close(&mut self) {
+        MANAGED_SCRCPY_PID.store(0, Ordering::SeqCst);
         if let Some(mut child) = self.scrcpy_proc.take() {
             let _ = child.kill();
             let _ = child.wait();

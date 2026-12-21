@@ -1,6 +1,6 @@
 [package]
 name = "discord-rpc-android"
-version = "3.0.0"
+version = "3.0.1"
 edition = "2021"
 authors = ["CrisDevil222 <son99539@gmail.com>"]
 description = "Ultra-light native Rust Discord Rich Presence for Android games via ADB + PUBG Mobile 8-stage ONNX Vision"

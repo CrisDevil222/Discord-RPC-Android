@@ -3,7 +3,7 @@ use regex::Regex;
 
 pub const APP_NAME: &str = "Discord RPC Android";
 pub const APP_ID: &str = "DiscordRPCAndroid";
-pub const APP_VERSION: &str = "3.0.0";
+pub const APP_VERSION: &str = "3.0.1";
 pub const APP_PUBLISHER: &str = "CrisDevil222";
 pub const GITHUB_REPO: &str = "CrisDevil222/Discord-RPC-Android";
 pub const EXE_ASSET_NAME: &str = "Discord-RPC-Android.exe";
